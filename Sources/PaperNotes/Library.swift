@@ -1,0 +1,146 @@
+import Foundation
+
+/// The notes repository: plain markdown in a git working tree you own. The app is a
+/// lens over these files, never their owner — which is the point, given the two
+/// previous tools that went dormant took their contents with them.
+@MainActor
+final class Library {
+    static let shared = Library()
+
+    // nonisolated: `Git` is a plain enum with no actor, and these are immutable.
+    // Without this they are an error under the Swift 6 language mode.
+    nonisolated static let root = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("paper-notes")
+    nonisolated static var papersDir: URL { root.appendingPathComponent("papers") }
+    nonisolated static let remote = "https://github.com/narutatsuri/paper-notes.git"
+
+    private(set) var papers: [Paper] = []
+
+    private init() {}
+
+    func bootstrap() {
+        let fm = FileManager.default
+        try? fm.createDirectory(at: Self.papersDir, withIntermediateDirectories: true)
+
+        let readme = Self.root.appendingPathComponent("README.md")
+        if !fm.fileExists(atPath: readme.path) {
+            try? """
+            # paper-notes
+
+            Reading notes, one markdown file per paper, written by hand.
+
+            Each note records the claim in my own words, what actually convinced me,
+            what would have to be true for it to be wrong, and — most usefully —
+            what I did not understand. Frontmatter carries the arXiv id and the
+            references extracted from the PDF, which is what the relation graph is
+            built from.
+
+            Managed by the PaperNotes app (`~/Developer/PaperNotes`), but the files
+            are the source of truth and outlive it.
+            """.write(to: readme, atomically: true, encoding: .utf8)
+        }
+        Git.ensureRepo(at: Self.root, remote: Self.remote)
+        reload()
+    }
+
+    func reload() {
+        let fm = FileManager.default
+        let urls = (try? fm.contentsOfDirectory(at: Self.papersDir,
+                                                includingPropertiesForKeys: nil)) ?? []
+        papers = urls
+            .filter { $0.pathExtension == "md" }
+            .compactMap { url -> Paper? in
+                guard let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
+                return Paper(markdown: text)
+            }
+            .sorted { ($0.readOn ?? .distantPast) > ($1.readOn ?? .distantPast) }
+    }
+
+    func paper(withID id: String) -> Paper? {
+        let target = PDFRefs.normalise(id)
+        return papers.first { PDFRefs.normalise($0.arxivID) == target }
+    }
+
+    /// Writes the note, replacing any earlier file for the same paper whose title —
+    /// and therefore filename — has since changed.
+    @discardableResult
+    func save(_ paper: Paper) -> URL {
+        let fm = FileManager.default
+        try? fm.createDirectory(at: Self.papersDir, withIntermediateDirectories: true)
+
+        let target = Self.papersDir.appendingPathComponent(paper.filename)
+        if let existing = (try? fm.contentsOfDirectory(at: Self.papersDir, includingPropertiesForKeys: nil))?
+            .first(where: { $0.lastPathComponent.hasPrefix(paper.arxivID) && $0 != target }) {
+            try? fm.removeItem(at: existing)
+        }
+        try? paper.markdown.write(to: target, atomically: true, encoding: .utf8)
+        reload()
+        Git.commit(at: Self.root, message: commitMessage(for: paper))
+        return target
+    }
+
+    private func commitMessage(for paper: Paper) -> String {
+        let name = paper.title.isEmpty ? paper.arxivID : paper.title
+        return "notes: \(name.prefix(60))"
+    }
+
+    var readCount: Int { papers.filter(\.isSubstantive).count }
+}
+
+/// Thin wrapper over the git CLI. No library dependency — the CLI is already
+/// installed, already authenticated through the osxkeychain helper, and behaves
+/// identically to what happens when you use the repo by hand.
+enum Git {
+    @discardableResult
+    static func run(_ args: [String], at url: URL) -> (status: Int32, output: String) {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+        p.arguments = args
+        p.currentDirectoryURL = url
+        let pipe = Pipe()
+        p.standardOutput = pipe
+        p.standardError = pipe
+        do { try p.run() } catch { return (-1, error.localizedDescription) }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        return (p.terminationStatus, String(data: data, encoding: .utf8) ?? "")
+    }
+
+    static func ensureRepo(at url: URL, remote: String) {
+        if !FileManager.default.fileExists(atPath: url.appendingPathComponent(".git").path) {
+            run(["init", "-b", "main"], at: url)
+        }
+        let existing = run(["remote", "get-url", "origin"], at: url)
+        if existing.status != 0 {
+            run(["remote", "add", "origin", remote], at: url)
+        }
+    }
+
+    static func commit(at url: URL, message: String) {
+        run(["add", "-A"], at: url)
+        // Nothing staged is the normal case when a note is saved unchanged.
+        let status = run(["diff", "--cached", "--quiet"], at: url)
+        guard status.status != 0 else { return }
+        run(["commit", "-q", "-m", message], at: url)
+    }
+
+    static var unpushedCount: Int {
+        let r = run(["rev-list", "--count", "@{u}..HEAD"], at: Library.root)
+        if r.status == 0, let n = Int(r.output.trimmingCharacters(in: .whitespacesAndNewlines)) {
+            return n
+        }
+        // No upstream yet: everything local is unpushed.
+        let all = run(["rev-list", "--count", "HEAD"], at: Library.root)
+        return Int(all.output.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
+    }
+
+    /// Returns nil on success, or a message to show.
+    static func push() -> String? {
+        let r = run(["push", "-u", "origin", "main"], at: Library.root)
+        guard r.status != 0 else { return nil }
+        return r.output
+            .components(separatedBy: "\n")
+            .last { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+            ?? "push failed"
+    }
+}
