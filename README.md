@@ -138,12 +138,22 @@ deliberately, so the toggle sits in the status bar and starts off.
 "/Applications/Paper Notes.app/Contents/MacOS/PaperNotes" --selftest
 ```
 
-Covers the markdown round-trip (a lossy one would silently eat notes) and builds a
-real graph from the PDFs in `~/Downloads/ai_safety_papers`, asserting that references
-are extracted, that the graph is non-empty, that it is **not a star** (which would
-mean the scoring collapsed onto one hub), and that direct citations exist. It writes
-nothing. Last run: 30/30 papers with references, 52 edges, 26/30 connected, 88 direct
-citations.
+Writes nothing. Two halves:
+
+**Asserted** — the markdown round-trip (a lossy one would silently eat notes,
+including the TeX-mangling case above), id normalisation, and the graph scoring
+against *synthetic* papers with known citation relationships: a direct citation
+outranks weaker signals, the reverse edge appears on the other paper, shared
+references make an edge without a citation, an unrelated paper gets none, and edges
+are deduplicated.
+
+**Observed, not asserted** — reference extraction and edge density over whatever PDFs
+are actually on disk.
+
+That split exists because an earlier version asserted edge density over
+`~/Downloads/ai_safety_papers`, and broke the moment those folders were reorganised —
+7 unrelated PDFs legitimately produce almost no edges. It was testing the reading
+pile, not the code. Density is a property of what you read; correctness is not.
 
 ## Not built yet
 
