@@ -33,6 +33,10 @@ final class GraphSim {
     var dragging: String?
     /// Where the dragged node is being held, in graph coordinates.
     var dragTarget: CGPoint = .zero
+    /// Beyond this radius from the centre a strong restoring force takes over, so a
+    /// hard drag cannot fling the graph off into space. A soft boundary rather than a
+    /// clamp — clamping is what made an earlier version stick flat against the walls.
+    private var boundsRadius: Double = 400
 
     var isSettled: Bool { alpha <= alphaMin && dragging == nil }
 
@@ -40,6 +44,7 @@ final class GraphSim {
               masses: [String: Double], size: CGSize) {
         let seeded = ForceLayout.layout(ids: ids, edges: edges, size: size)
         self.edges = edges
+        boundsRadius = Double(min(size.width, size.height)) * 0.62
         var next: [String: Body] = [:]
         for id in ids {
             let p = seeded[id]?.position ?? CGPoint(x: size.width / 2, y: size.height / 2)
@@ -104,6 +109,7 @@ final class GraphSim {
             // Gentle pull to centre keeps unconnected papers from wandering off.
             fx += Double(centre.x - ba.position.x) * 0.9
             fy += Double(centre.y - ba.position.y) * 0.9
+
             force[a] = CGPoint(x: fx, y: fy)
         }
 
@@ -112,8 +118,15 @@ final class GraphSim {
             let vx = Double(ba.position.x - bb.position.x)
             let vy = Double(ba.position.y - bb.position.y)
             let d = max(1, sqrt(vx * vx + vy * vy))
-            // Spring toward the ideal length, stiffer for stronger relations.
-            let stretch = (d - k) * (0.55 + weight * 0.9)
+
+            // Distance carries meaning: the rest length shortens as the relation
+            // strengthens, so a direct citation sits close and a weak topical
+            // resemblance sits far. Previously every spring had the same rest length
+            // and only the stiffness varied, which left distance saying nothing.
+            let rest = k * (1.65 - min(1, weight))
+            // Clamped so a node dragged across the canvas cannot apply unbounded
+            // force to its neighbours.
+            let stretch = min(900, max(-900, (d - rest))) * (0.5 + weight * 0.6)
             let fx = (vx / d) * stretch, fy = (vy / d) * stretch
             force[a] = CGPoint(x: (force[a]?.x ?? 0) - fx, y: (force[a]?.y ?? 0) - fy)
             force[b] = CGPoint(x: (force[b]?.x ?? 0) + fx, y: (force[b]?.y ?? 0) + fy)
@@ -126,7 +139,13 @@ final class GraphSim {
                 // the motion so releasing it throws the node.
                 let dx = dragTarget.x - body.position.x
                 let dy = dragTarget.y - body.position.y
-                body.velocity = CGPoint(x: dx * 0.5, y: dy * 0.5)
+                // Capped: a quick flick would otherwise hand the node a huge velocity
+                // that it keeps on release, launching it and dragging its neighbours
+                // along behind it.
+                var vx = dx * 0.5, vy = dy * 0.5
+                let speed = hypot(vx, vy)
+                if speed > 14 { vx *= 14 / speed; vy *= 14 / speed }
+                body.velocity = CGPoint(x: vx, y: vy)
                 body.position = dragTarget
                 bodies[id] = body
                 continue
@@ -143,6 +162,27 @@ final class GraphSim {
             }
             body.position.x += body.velocity.x
             body.position.y += body.velocity.y
+
+            // Containment, applied to position and deliberately *not* scaled by
+            // alpha. As a force it was useless: alpha decays to 0.0025 after a drag,
+            // which left the restoring pull at ~0.07 pt/frame — far too weak to bring
+            // anything back, so a hard drag parked the graph 1664pt off a 600pt
+            // canvas and left it there. A positional correction always works.
+            let ox = Double(body.position.x - centre.x), oy = Double(body.position.y - centre.y)
+            let dist = sqrt(ox * ox + oy * oy)
+            if dist > boundsRadius {
+                let excess = dist - boundsRadius
+                let correction = excess * 0.08
+                body.position.x -= CGFloat((ox / dist) * correction)
+                body.position.y -= CGFloat((oy / dist) * correction)
+                // Kill the outward component so it stops pushing against the edge.
+                let outward = (Double(body.velocity.x) * ox + Double(body.velocity.y) * oy) / dist
+                if outward > 0 {
+                    body.velocity.x -= CGFloat((ox / dist) * outward)
+                    body.velocity.y -= CGFloat((oy / dist) * outward)
+                }
+            }
+
             guard body.position.x.isFinite, body.position.y.isFinite else { continue }
             bodies[id] = body
         }

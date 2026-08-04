@@ -216,6 +216,46 @@ enum SelfTest {
         check("release carries momentum", releasedSpeed > 0,
               String(format: "%.1f pt/frame", releasedSpeed))
 
+        // A fast drag across the canvas, then release. This is where a spring
+        // simulation blows up: the held node outruns its neighbours, the springs
+        // stretch, and everything is flung outward.
+        let drag = GraphSim()
+        drag.load(ids: simIDs, edges: simEdges, masses: masses, size: simBox)
+        for _ in 0..<400 { drag.step(centre: centre) }
+        drag.dragging = "a"
+        for i in 0..<120 {
+            // ~15 pt per frame, a brisk but ordinary drag.
+            drag.dragTarget = CGPoint(x: 100 + CGFloat(i) * 15, y: 100 + CGFloat(i) * 8)
+            drag.step(centre: centre)
+        }
+        drag.dragging = nil
+        for _ in 0..<600 { drag.step(centre: centre) }
+
+        let escaped = drag.bodies.values
+            .map { hypot($0.position.x - centre.x, $0.position.y - centre.y) }.max() ?? 0
+        check("a fast drag does not fling the graph away", escaped < 520,
+              String(format: "farthest %.0f pt from centre after release", escaped))
+        check("everything is still finite after a drag",
+              drag.bodies.values.allSatisfy { $0.position.x.isFinite && $0.position.y.isFinite })
+        let restSpeed = drag.bodies.values.map { hypot($0.velocity.x, $0.velocity.y) }.max() ?? 99
+        check("it settles again after a drag", restSpeed < 1.0,
+              String(format: "fastest %.3f pt/frame", restSpeed))
+
+        // Distance has to mean something: a strongly related pair should end up
+        // closer than a weakly related one, which is the whole premise of the picture.
+        let simIDs2 = ["x", "y", "p", "q"]
+        let strongWeak: [(String, String, Double)] = [("x", "y", 1.0), ("p", "q", 0.15)]
+        let spacing = GraphSim()
+        spacing.load(ids: simIDs2, edges: strongWeak,
+                     masses: ["x": 1, "y": 1, "p": 1, "q": 1], size: simBox)
+        for _ in 0..<1500 { spacing.step(centre: centre) }
+        func span(_ a: String, _ b: String) -> Double {
+            guard let pa = spacing.position(a), let pb = spacing.position(b) else { return 0 }
+            return Double(hypot(pa.x - pb.x, pa.y - pb.y))
+        }
+        check("distance encodes similarity", span("x", "y") < span("p", "q"),
+              String(format: "strong pair %.0f pt, weak pair %.0f pt", span("x", "y"), span("p", "q")))
+
         // --- the graph, on real papers
         // Whichever of these has PDFs — directories get reorganised, and a test that
         // silently skips is worse than one that looks somewhere else.
