@@ -17,6 +17,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    /// Returning `true` here means "handled — skip the default", and the default is
+    /// *creating the window*. Implementing it naively suppressed the window entirely
+    /// at launch, since NSApp.windows is empty at that point. Only claim to have
+    /// handled it when a window was actually shown.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        guard !flag, let window = NSApp.windows.first(where: { $0.canBecomeMain }) else { return false }
+        window.makeKeyAndOrderFront(nil)
+        return true
+    }
 }
 
 /// Target for the Services menu entry declared in Info.plist.
@@ -44,7 +54,9 @@ struct PaperNotesApp: App {
     }
 
     var body: some Scene {
-        WindowGroup("Paper Notes") {
+        // Window, not WindowGroup: a WindowGroup is a multi-window scene, so every
+        // file opened from Finder spawned another copy of the app's window.
+        Window("Paper Notes", id: "main") {
             ContentView(model: model)
         }
         .defaultSize(width: 1120, height: 700)

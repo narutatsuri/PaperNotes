@@ -1,8 +1,35 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// Two panes with a draggable divider, respecting the safe area — unlike HSplitView.
+struct SplitPane<Left: View, Right: View>: View {
+    @Binding var fraction: CGFloat
+    @ViewBuilder let left: Left
+    @ViewBuilder let right: Right
+
+    var body: some View {
+        GeometryReader { geo in
+            let total = geo.size.width
+            let leftWidth = max(260, min(total - 260, total * fraction))
+            HStack(spacing: 0) {
+                left.frame(width: leftWidth)
+                Divider()
+                    .overlay(Rectangle().fill(.clear).frame(width: 8).contentShape(Rectangle()))
+                    .gesture(DragGesture(minimumDistance: 1)
+                        .onChanged { g in
+                            guard total > 0 else { return }
+                            fraction = min(0.8, max(0.2, (leftWidth + g.translation.width) / total))
+                        })
+                    .onHover { NSCursor.resizeLeftRight.set(); if !$0 { NSCursor.arrow.set() } }
+                right.frame(maxWidth: .infinity)
+            }
+        }
+    }
+}
+
 struct ContentView: View {
     @Bindable var model: AppModel
+    @State private var split: CGFloat = 0.5
 
     var body: some View {
         NavigationSplitView {
@@ -10,6 +37,12 @@ struct ContentView: View {
         } detail: {
             if model.draft != nil { editor } else { placeholder }
         }
+        // Give the title bar real content of its own. Without this the window title
+        // sits in the same band as the note heading and reads as an overlap.
+        .navigationTitle(model.draft.map { $0.title.isEmpty ? $0.arxivID : $0.title } ?? "Paper Notes")
+        .navigationSubtitle(model.draft.map { d in
+            [d.authors.first, d.year.map(String.init)].compactMap { $0 }.joined(separator: " · ")
+        } ?? "")
         .toolbar {
             ToolbarItem(placement: .navigation) {
                 Button { model.showingAdd = true } label: { Label("Add paper", systemImage: "plus") }
@@ -88,20 +121,27 @@ struct ContentView: View {
     private var editor: some View {
         if let draft = model.draft {
             VStack(spacing: 0) {
-                NoteHeader(model: model, paper: draft).padding(16)
+                NoteHeader(model: model, paper: draft)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 12)
+                    .padding(.bottom, 14)
                 Divider()
                 // Write on the left, see it rendered on the right. Live inline
                 // rendering would fight the text cursor; a split does not.
-                HSplitView {
+                //
+                // Hand-rolled rather than HSplitView: that legacy AppKit container
+                // does not honour the window's safe area, which let the editor slide
+                // up under the title bar.
+                SplitPane(fraction: $split) {
                     TextEditor(text: Binding(
                         get: { model.draft?.body ?? "" },
                         set: { model.draft?.body = $0 }))
                         .font(.system(size: 12.5, design: .monospaced))
                         .lineSpacing(2)
-                        .padding(10)
-                        .frame(minWidth: 300)
+                        .scrollContentBackground(.hidden)
+                        .padding(8)
+                } right: {
                     MarkdownPreview(markdown: draft.body)
-                        .frame(minWidth: 300)
                 }
                 Divider()
                 RelatedPanel(model: model).padding(14)
