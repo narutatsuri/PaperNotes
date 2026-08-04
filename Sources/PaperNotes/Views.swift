@@ -1,35 +1,52 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Two panes with a draggable divider, respecting the safe area — unlike HSplitView.
+/// Two panes with a draggable divider.
+///
+/// Deliberately free of GeometryReader: it is greedy in both axes and reports no
+/// sensible ideal size, so inside a VStack it shoves its siblings out of the frame —
+/// which is what pushed the editor off the top of the window. The left pane carries
+/// an explicit width in points and the right one takes what remains, which is plain
+/// enough that the parent VStack can lay it out correctly.
 struct SplitPane<Left: View, Right: View>: View {
-    @Binding var fraction: CGFloat
+    @Binding var leftWidth: CGFloat
     @ViewBuilder let left: Left
     @ViewBuilder let right: Right
 
+    @State private var widthAtDragStart: CGFloat?
+
     var body: some View {
-        GeometryReader { geo in
-            let total = geo.size.width
-            let leftWidth = max(260, min(total - 260, total * fraction))
-            HStack(spacing: 0) {
-                left.frame(width: leftWidth)
-                Divider()
-                    .overlay(Rectangle().fill(.clear).frame(width: 8).contentShape(Rectangle()))
-                    .gesture(DragGesture(minimumDistance: 1)
-                        .onChanged { g in
-                            guard total > 0 else { return }
-                            fraction = min(0.8, max(0.2, (leftWidth + g.translation.width) / total))
-                        })
-                    .onHover { NSCursor.resizeLeftRight.set(); if !$0 { NSCursor.arrow.set() } }
-                right.frame(maxWidth: .infinity)
-            }
+        HStack(spacing: 0) {
+            left
+                .frame(width: leftWidth)
+                .frame(maxHeight: .infinity)
+            Divider()
+                .overlay(
+                    Rectangle().fill(Color.clear)
+                        .frame(width: 9)
+                        .contentShape(Rectangle())
+                        .onHover { inside in
+                            if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+                        }
+                        .gesture(
+                            DragGesture(minimumDistance: 1)
+                                .onChanged { g in
+                                    let base = widthAtDragStart ?? leftWidth
+                                    if widthAtDragStart == nil { widthAtDragStart = leftWidth }
+                                    leftWidth = min(1000, max(300, base + g.translation.width))
+                                }
+                                .onEnded { _ in widthAtDragStart = nil }
+                        )
+                )
+            right
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 }
 
 struct ContentView: View {
     @Bindable var model: AppModel
-    @State private var split: CGFloat = 0.5
+    @State private var editorWidth: CGFloat = 520
 
     var body: some View {
         NavigationSplitView {
@@ -37,12 +54,14 @@ struct ContentView: View {
         } detail: {
             if model.draft != nil { editor } else { placeholder }
         }
-        // Give the title bar real content of its own. Without this the window title
-        // sits in the same band as the note heading and reads as an overlap.
-        .navigationTitle(model.draft.map { $0.title.isEmpty ? $0.arxivID : $0.title } ?? "Paper Notes")
-        .navigationSubtitle(model.draft.map { d in
-            [d.authors.first, d.year.map(String.init)].compactMap { $0 }.joined(separator: " · ")
-        } ?? "")
+        // A single-line title, and no subtitle. A subtitle makes the macOS title bar
+        // two lines tall, and the detail pane's safe area did not follow — which is
+        // what pushed the editor up off the top of the window.
+        //
+        // toolbarBackground(.visible) forces the toolbar to be an opaque band, so
+        // content cannot slide underneath it even if a safe area is miscomputed.
+        .navigationTitle("Paper Notes")
+        .toolbarBackground(.visible, for: .windowToolbar)
         .toolbar {
             ToolbarItem(placement: .navigation) {
                 Button { model.showingAdd = true } label: { Label("Add paper", systemImage: "plus") }
@@ -119,6 +138,19 @@ struct ContentView: View {
 
     @ViewBuilder
     private var editor: some View {
+        EditorPane(model: model, leftWidth: $editorWidth)
+    }
+}
+
+/// Extracted so it can be rendered offscreen on its own. ImageRenderer cannot draw a
+/// NavigationSplitView — it needs a real window and rasterises as a prohibition
+/// glyph — but it renders ordinary SwiftUI content faithfully, which makes this the
+/// only way to actually see a layout on a machine without screen-recording access.
+struct EditorPane: View {
+    @Bindable var model: AppModel
+    @Binding var leftWidth: CGFloat
+
+    var body: some View {
         if let draft = model.draft {
             VStack(spacing: 0) {
                 NoteHeader(model: model, paper: draft)
@@ -132,7 +164,7 @@ struct ContentView: View {
                 // Hand-rolled rather than HSplitView: that legacy AppKit container
                 // does not honour the window's safe area, which let the editor slide
                 // up under the title bar.
-                SplitPane(fraction: $split) {
+                SplitPane(leftWidth: $leftWidth) {
                     TextEditor(text: Binding(
                         get: { model.draft?.body ?? "" },
                         set: { model.draft?.body = $0 }))
@@ -143,12 +175,18 @@ struct ContentView: View {
                 } right: {
                     MarkdownPreview(markdown: draft.body)
                 }
+                // A floor, so the editor can never be squeezed to nothing by the
+                // header and related strip competing for a short window.
+                .frame(maxWidth: .infinity, minHeight: 180, maxHeight: .infinity)
                 Divider()
                 RelatedPanel(model: model).padding(14)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
     }
+}
 
+extension ContentView {
     private var statusBar: some View {
         HStack(spacing: 10) {
             Text(model.status).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
@@ -188,18 +226,23 @@ private struct NoteHeader: View {
                 if !paper.venue.isEmpty { Text(paper.venue).lineLimit(1) }
                 Link("arXiv", destination: URL(string: "https://arxiv.org/abs/\(paper.arxivID)")!)
                 Spacer()
-                Picker("", selection: Binding(
-                    get: { model.draft?.verdict ?? .unset },
-                    set: { model.draft?.verdict = $0 })) {
-                    ForEach(Verdict.allCases, id: \.self) { Text($0.label).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .controlSize(.small)
-                .labelsHidden()
-                .frame(width: 300)
             }
             .font(.system(size: 10))
             .foregroundStyle(.secondary)
+
+            // Its own row. Six segments have a wide intrinsic width, and sharing the
+            // metadata line meant one of them got clipped — the authors at 620pt,
+            // the picker itself at 700pt.
+            Picker("", selection: Binding(
+                get: { model.draft?.verdict ?? .unset },
+                set: { model.draft?.verdict = $0 })) {
+                ForEach(Verdict.allCases, id: \.self) { Text($0.label).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .controlSize(.small)
+            .labelsHidden()
+            .fixedSize()
+            .padding(.top, 2)
         }
     }
 }

@@ -55,6 +55,9 @@ struct PaperNotesApp: App {
         if let i = args.firstIndex(of: "--import") {
             Importer.run(Array(args[(i + 1)...]))
         }
+        if let i = args.firstIndex(of: "--snapshot") {
+            MainActor.assumeIsolated { Snapshot.run(Array(args[(i + 1)...])) }
+        }
     }
 
     var body: some Scene {

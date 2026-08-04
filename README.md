@@ -195,3 +195,24 @@ library telling you what you have actually read.
 Catalogues every PDF whose filename carries an arXiv id — same pipeline as Finder,
 minus opening each one for reading. Imported papers hold no note, so they appear as
 "catalogued only" until you read them.
+
+## Seeing the layout without screen recording
+
+Screen recording is not permitted on this machine, so `screencapture` fails and every
+layout bug — the title overlapping the note, the editor pushed off the top — was
+invisible to every other check. `ImageRenderer` rasterises SwiftUI offscreen and needs
+no permission:
+
+```sh
+"/Applications/Paper Notes.app/Contents/MacOS/PaperNotes" --snapshot /tmp/e.png 700 460
+```
+
+**It renders `EditorPane`, not `ContentView`.** `NavigationSplitView` needs a real
+window and rasterises as a prohibition glyph; so do `TextEditor`, `WKWebView`,
+`Picker` and `Link`, since all are AppKit-backed. Their *frames* still render, which
+is what layout debugging needs — two bugs were found this way at 620pt and 700pt: the
+authors line clipped, then the verdict picker overflowing the right edge. Both came
+from the six-segment picker sharing a row with the metadata; it now has its own.
+
+**The limitation is real.** Anything caused by the `NavigationSplitView` wrapper, the
+toolbar, or safe-area insets is outside what this can see.
