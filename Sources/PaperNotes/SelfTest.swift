@@ -1,4 +1,5 @@
 import Foundation
+import CoreGraphics
 
 /// Exercises the parts that would fail silently: the markdown round-trip (a lossy
 /// one would quietly eat your notes) and the citation graph (an empty one would look
@@ -107,6 +108,60 @@ enum SelfTest {
         check("edges are undirected and deduplicated",
               Relations.edges(in: [a, b, c]).count == 1,
               "A–B counted once, not twice")
+
+        // The invariant that was broken: the graph must draw every relation the note
+        // panel lists, or the two disagree about the same library.
+        let weakA = made("4141.41411", "Sheaf cohomology of toric varieties",
+                         ["1212.12121", "1313.13131", "5151.51511"])
+        let weakB = made("4242.42422", "Tropical geometry and matroid subdivisions",
+                         ["1212.12121", "1313.13131", "6161.61611"])
+        let weakLibrary = [weakA, weakB]
+        let panelPairs = Set(weakLibrary.flatMap { p in
+            Relations.related(to: p, in: weakLibrary).map { [p.arxivID, $0.other.arxivID].sorted().joined(separator: "|") }
+        })
+        let graphPairs = Set(Relations.edges(in: weakLibrary)
+            .map { [$0.0, $0.1].sorted().joined(separator: "|") })
+        check("graph draws every relation the panel lists",
+              panelPairs == graphPairs && !panelPairs.isEmpty,
+              "\(panelPairs.count) in panel, \(graphPairs.count) in graph")
+
+        // --- force layout
+        let box = CGSize(width: 800, height: 600)
+        let ids = ["a", "b", "c", "d", "e", "f"]
+        // Two clusters, joined by nothing.
+        let clusterEdges: [(String, String, Double)] = [
+            ("a", "b", 1.0), ("b", "c", 1.0), ("a", "c", 1.0),
+            ("d", "e", 1.0), ("e", "f", 1.0), ("d", "f", 1.0)
+        ]
+        let first = ForceLayout.layout(ids: ids, edges: clusterEdges, size: box)
+        let second = ForceLayout.layout(ids: ids, edges: clusterEdges, size: box)
+
+        check("layout is deterministic",
+              ids.allSatisfy { first[$0]?.position == second[$0]?.position },
+              "same library lays out the same way every time")
+        check("no NaN escapes the simulation",
+              first.values.allSatisfy { $0.position.x.isFinite && $0.position.y.isFinite })
+        check("everything stays on canvas",
+              first.values.allSatisfy {
+                  $0.position.x >= 0 && $0.position.x <= box.width &&
+                  $0.position.y >= 0 && $0.position.y <= box.height })
+
+        func gap(_ p: String, _ q: String) -> Double {
+            guard let a = first[p]?.position, let b = first[q]?.position else { return .infinity }
+            return Double(hypot(a.x - b.x, a.y - b.y))
+        }
+        // The one property that makes the picture mean anything.
+        let withinCluster = (gap("a", "b") + gap("b", "c") + gap("d", "e") + gap("e", "f")) / 4
+        let acrossClusters = (gap("a", "d") + gap("b", "e") + gap("c", "f")) / 3
+        check("connected papers land closer than unconnected ones",
+              withinCluster < acrossClusters,
+              String(format: "%.0fpt within vs %.0fpt across", withinCluster, acrossClusters))
+
+        check("degree is counted", first["a"]?.degree == 2, "a has two edges")
+        check("empty library doesn't crash",
+              ForceLayout.layout(ids: [], edges: [], size: box).isEmpty)
+        check("a lone paper is placed",
+              ForceLayout.layout(ids: ["solo"], edges: [], size: box).count == 1)
 
         // --- the graph, on real papers
         // Whichever of these has PDFs — directories get reorganised, and a test that

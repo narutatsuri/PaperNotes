@@ -50,7 +50,11 @@ struct PaperNotesApp: App {
     @State private var model = AppModel.shared
 
     init() {
-        if CommandLine.arguments.contains("--selftest") { SelfTest.run() }
+        let args = CommandLine.arguments
+        if args.contains("--selftest") { SelfTest.run() }
+        if let i = args.firstIndex(of: "--import") {
+            Importer.run(Array(args[(i + 1)...]))
+        }
     }
 
     var body: some Scene {
@@ -60,6 +64,15 @@ struct PaperNotesApp: App {
             ContentView(model: model)
         }
         .defaultSize(width: 1120, height: 700)
+
+        // Its own window on purpose: with three displays, the graph earns a screen
+        // of its own next to the PDF and the notes.
+        Window("Citation Graph", id: "graph") {
+            GraphView(model: model)
+                .frame(minWidth: 520, minHeight: 420)
+        }
+        .defaultSize(width: 900, height: 680)
+
         .commands {
             CommandGroup(after: .newItem) {
                 Button("Add Paper…") { model.showingAdd = true }
@@ -72,6 +85,8 @@ struct PaperNotesApp: App {
                 .disabled(model.draft?.pdfPath.isEmpty ?? true)
                 Button("Move Window to Next Display") { Reading.moveNotesToNextScreen() }
                     .keyboardShortcut("d", modifiers: [.command, .control])
+                Divider()
+                GraphCommand()
                 Divider()
                 Button("Push Now") { model.pushIfEnabled() }
                     .keyboardShortcut("p", modifiers: [.command, .shift])

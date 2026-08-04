@@ -119,6 +119,9 @@ rubric, so the two systems share a vocabulary instead of inventing a second scal
 | `Metadata.swift` | OpenAlex lookup — metadata only, deliberately not references |
 | `MarkdownPreview.swift` | WKWebView preview; bundled KaTeX + marked |
 | `Reading.swift` | opens the PDF, keeps the two windows on different displays |
+| `GraphLayout.swift` | Fruchterman–Reingold, pure and deterministic |
+| `GraphView.swift` | the Canvas graph window (⌘G) |
+| `Importer.swift` | `--import`, headless cataloguing |
 | `SelfTest.swift` | `--selftest` |
 
 ## Git
@@ -157,9 +160,38 @@ pile, not the code. Density is a property of what you read; correctness is not.
 
 ## Not built yet
 
-- **The visual graph.** Relations surface as a ranked strip beneath the note. A
-  force-directed view over the whole library is the obvious next step.
 - **Resurfacing.** The graph is the substrate for "you read this before, and it
-  connects" — currently shown only at save time, not brought back later.
+  connects" — currently shown at save time and in the graph, but nothing brings a
+  paper back weeks later of its own accord. This is the piece that actually attacks
+  forgetting.
+- **Reference recall.** Extraction only matches arXiv ids. Papers cited by title or
+  DOI alone are invisible to the graph, which is part of why a young library looks
+  sparse.
 - **Backlog import.** 88 + 37 PDFs and 306 Zotero items are untouched by design;
   the loop should prove itself on new reading first.
+
+## The graph window
+
+`⌘G` opens it in a window of its own — with three displays it earns a screen next to
+the PDF and the notes. Nodes are papers, filled where a note exists and hollow where
+the paper is only catalogued; radius grows with degree. Selecting a node dims
+everything not adjacent to it, and clicking one selects that paper in the main window.
+
+Layout is Fruchterman–Reingold, seeded from a hash of the arXiv id rather than a
+random generator. That matters more than it sounds: a graph that rearranges itself
+every time you open it is one you can never learn the shape of.
+
+**A caution on reading it early.** With seven papers the graph has two edges, and that
+is honest — those papers genuinely share few references. The graph earns its keep once
+the library has topical density, not before. Sparse output is not a bug; it is the
+library telling you what you have actually read.
+
+## Bulk import
+
+```sh
+"/Applications/Paper Notes.app/Contents/MacOS/PaperNotes" --import ~/Downloads
+```
+
+Catalogues every PDF whose filename carries an arXiv id — same pipeline as Finder,
+minus opening each one for reading. Imported papers hold no note, so they appear as
+"catalogued only" until you read them.

@@ -108,11 +108,17 @@ enum Relations {
     }
 
     /// Undirected edges across the whole library, for the graph view.
-    static func edges(in library: [Paper], minimumScore: Double = 0.25) -> [(String, String, Double)] {
+    ///
+    /// Deliberately applies no score floor of its own. `related` already decides what
+    /// counts as a relation (≥2 shared references, ≥2 shared title terms); a second
+    /// threshold here made the graph silently drop edges the note panel was showing —
+    /// two shared references scores 0.12, which an earlier 0.25 floor discarded. One
+    /// decision belongs in one place.
+    static func edges(in library: [Paper]) -> [(String, String, Double)] {
         var seen = Set<String>()
         var out: [(String, String, Double)] = []
         for paper in library {
-            for r in related(to: paper, in: library, limit: 12) where r.score >= minimumScore {
+            for r in related(to: paper, in: library, limit: 12) {
                 let pair = [paper.arxivID, r.other.arxivID].sorted()
                 let key = pair.joined(separator: "|")
                 if seen.insert(key).inserted {
