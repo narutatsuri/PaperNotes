@@ -5,6 +5,7 @@ import CoreGraphics
 /// one would quietly eat your notes) and the citation graph (an empty one would look
 /// like "no connections yet" rather than a bug). Run with --selftest.
 enum SelfTest {
+    @MainActor
     static func run() -> Never {
         var fails = 0
         func check(_ label: String, _ ok: Bool, _ detail: String = "") {
@@ -162,6 +163,58 @@ enum SelfTest {
               ForceLayout.layout(ids: [], edges: [], size: box).isEmpty)
         check("a lone paper is placed",
               ForceLayout.layout(ids: ["solo"], edges: [], size: box).count == 1)
+
+        // --- live simulation. A force sim can explode, oscillate forever, or emit
+        //     NaN; none of those are visible from a single frame.
+        let simIDs = ["a", "b", "c", "d", "e", "f"]
+        let simEdges: [(String, String, Double)] = [
+            ("a", "b", 1.0), ("b", "c", 1.0), ("a", "c", 1.0),
+            ("d", "e", 1.0), ("e", "f", 1.0), ("d", "f", 1.0)
+        ]
+        let simBox = CGSize(width: 800, height: 600)
+        let centre = CGPoint(x: 400, y: 300)
+        let sim = GraphSim()
+        var masses: [String: Double] = [:]
+        for id in simIDs { masses[id] = id == "a" ? 6.0 : 1.0 }   // "a" is heavy
+        sim.load(ids: simIDs, edges: simEdges, masses: masses, size: simBox)
+
+        let startAlpha = sim.alpha
+        for _ in 0..<1200 { sim.step(centre: centre) }
+
+        check("simulation cools", sim.alpha < startAlpha && sim.isSettled,
+              String(format: "alpha %.4f", sim.alpha))
+        check("no NaN in the simulation",
+              sim.bodies.values.allSatisfy { $0.position.x.isFinite && $0.position.y.isFinite })
+        let fastest = sim.bodies.values.map { hypot($0.velocity.x, $0.velocity.y) }.max() ?? 99
+        check("it comes to rest", fastest < 1.0,
+              String(format: "fastest body %.3f pt/frame", fastest))
+        // Nothing should have escaped to infinity — gravity has to hold it in.
+        let farthest = sim.bodies.values
+            .map { hypot($0.position.x - centre.x, $0.position.y - centre.y) }.max() ?? 0
+        check("nothing escapes", farthest < 2000, String(format: "farthest %.0f pt", farthest))
+
+        func gapSim(_ p: String, _ q: String) -> Double {
+            guard let a = sim.position(p), let b = sim.position(q) else { return .infinity }
+            return Double(hypot(a.x - b.x, a.y - b.y))
+        }
+        let within = (gapSim("a", "b") + gapSim("d", "e")) / 2
+        let across = (gapSim("a", "d") + gapSim("b", "e")) / 2
+        check("clusters still form under physics", within < across,
+              String(format: "%.0f within vs %.0f across", within, across))
+
+        // Dragging pins a node exactly where it is held.
+        sim.dragging = "c"
+        sim.dragTarget = CGPoint(x: 123, y: 456)
+        sim.step(centre: centre)
+        let held = sim.position("c")
+        check("a dragged node follows the cursor",
+              abs((held?.x ?? 0) - 123) < 0.01 && abs((held?.y ?? 0) - 456) < 0.01)
+        sim.dragging = nil
+
+        // Releasing leaves momentum behind rather than stopping dead.
+        let releasedSpeed = hypot(sim.bodies["c"]?.velocity.x ?? 0, sim.bodies["c"]?.velocity.y ?? 0)
+        check("release carries momentum", releasedSpeed > 0,
+              String(format: "%.1f pt/frame", releasedSpeed))
 
         // --- the graph, on real papers
         // Whichever of these has PDFs — directories get reorganised, and a test that

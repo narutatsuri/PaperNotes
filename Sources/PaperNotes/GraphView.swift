@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 
 extension Color {
     init(hex: UInt32) {
@@ -20,9 +21,8 @@ struct GraphCommand: View {
     }
 }
 
-/// Viridis. Perceptually uniform and colourblind-safe, which is why it reads as an
-/// ordered scale rather than a rainbow — and it is close to the ramp Connected
-/// Papers uses for publication year.
+/// Viridis. Perceptually uniform and colourblind-safe, so it reads as an ordered
+/// scale rather than a rainbow — and close to the ramp Connected Papers uses for year.
 enum Viridis {
     private static let stops: [(Double, Double, Double)] = [
         (0.267, 0.005, 0.329), (0.254, 0.265, 0.530), (0.164, 0.471, 0.558),
@@ -35,25 +35,35 @@ enum Viridis {
         let i = min(stops.count - 2, Int(scaled))
         let f = scaled - Double(i)
         let a = stops[i], b = stops[i + 1]
-        return Color(.sRGB,
-                     red: a.0 + (b.0 - a.0) * f,
+        return Color(.sRGB, red: a.0 + (b.0 - a.0) * f,
                      green: a.1 + (b.1 - a.1) * f,
-                     blue: a.2 + (b.2 - a.2) * f,
-                     opacity: 1)
+                     blue: a.2 + (b.2 - a.2) * f, opacity: 1)
     }
 }
 
-/// The library as a citation graph, in the Connected Papers idiom: node size is
-/// citation count, node colour is publication year, edges are the relations.
+/// The library as a live citation graph. Nodes have mass and momentum, the canvas
+/// pans and zooms, and dragging a paper pulls its neighbours along.
 struct GraphView: View {
     @Bindable var model: AppModel
     @Environment(\.colorScheme) private var scheme
 
-    @State private var nodes: [String: ForceLayout.Node] = [:]
+    @State private var sim = GraphSim()
     @State private var edges: [(String, String, Double)] = []
     @State private var canvas: CGSize = .zero
+    @State private var loadedFor = -1
+
+    // Viewport
+    @State private var scale: CGFloat = 1
+    @State private var pan: CGSize = .zero
+    @State private var panAtDragStart: CGSize = .zero
+    @State private var magnifyBase: CGFloat = 1
+
     @State private var hovered: String?
-    @State private var laidOutFor = -1
+    @State private var isDraggingNode = false
+    @State private var scrollMonitor: Any?
+    @State private var ticker: Timer?
+
+    private var surface: Color { Color(hex: scheme == .dark ? 0x17181C : 0xFBFBFA) }
 
     private var years: (min: Int, max: Int) {
         let ys = model.papers.compactMap(\.year)
@@ -61,66 +71,147 @@ struct GraphView: View {
         return lo == hi ? (lo - 1, hi) : (lo, hi)
     }
 
-    private var maxCitations: Int {
-        max(1, model.papers.map(\.citations).max() ?? 1)
-    }
+    private var maxCitations: Int { max(1, model.papers.map(\.citations).max() ?? 1) }
 
     var body: some View {
         GeometryReader { geo in
             ZStack(alignment: .topLeading) {
                 Canvas { context, size in draw(in: context, size: size) }
+                    .contentShape(Rectangle())
                     .onContinuousHover { phase in
                         switch phase {
-                        case .active(let p): hovered = node(at: p)
+                        case .active(let p): hovered = node(at: world(p, in: canvas))
                         case .ended: hovered = nil
                         }
                     }
-                    .gesture(DragGesture(minimumDistance: 0).onEnded { g in
-                        if let id = node(at: g.location) { model.select(id) }
-                    })
+                    .gesture(dragGesture)
+                    .gesture(MagnifyGesture()
+                        .onChanged { v in
+                            scale = min(4, max(0.25, magnifyBase * v.magnification))
+                        }
+                        .onEnded { _ in magnifyBase = scale })
 
                 legend
                 if let hovered, let paper = model.papers.first(where: { $0.arxivID == hovered }) {
                     card(paper).padding(.top, 62).padding(.leading, 12)
                 }
+                controls
                 if model.papers.isEmpty {
                     Text("Add papers and the graph appears here.")
                         .font(.system(size: 11)).foregroundStyle(.tertiary)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
-            .onAppear { relayout(geo.size) }
-            .onChange(of: geo.size) { _, new in relayout(new) }
-            .onChange(of: model.papers.count) { _, _ in relayout(geo.size, force: true) }
+            .onAppear {
+                canvas = geo.size
+                reload(geo.size)
+                startTicking()
+                installScrollZoom()
+            }
+            .onDisappear { stopTicking(); removeScrollZoom() }
+            .onChange(of: geo.size) { _, new in canvas = new; reload(new) }
+            .onChange(of: model.papers.count) { _, _ in reload(geo.size, force: true) }
         }
-        .background(Color(hex: scheme == .dark ? 0x17181C : 0xFBFBFA))
+        .background(surface)
     }
 
-    // MARK: - Layout
+    // MARK: - Viewport maths
 
-    private func relayout(_ size: CGSize, force: Bool = false) {
+    /// Screen point → graph coordinates. The transform is centre-anchored so zooming
+    /// magnifies what you are looking at rather than the top-left corner.
+    private func world(_ p: CGPoint, in size: CGSize) -> CGPoint {
+        let cx = size.width / 2, cy = size.height / 2
+        return CGPoint(x: cx + (p.x - cx - pan.width) / scale,
+                       y: cy + (p.y - cy - pan.height) / scale)
+    }
+
+    private var dragGesture: some Gesture {
+        DragGesture(minimumDistance: 0)
+            .onChanged { value in
+                let start = world(value.startLocation, in: canvas)
+                if !isDraggingNode, sim.dragging == nil {
+                    if let hit = node(at: start) {
+                        sim.dragging = hit
+                        isDraggingNode = true
+                        model.select(hit)
+                    } else {
+                        panAtDragStart = pan
+                    }
+                }
+                if isDraggingNode {
+                    sim.dragTarget = world(value.location, in: canvas)
+                    sim.reheat()
+                } else {
+                    // Pan in screen space, so the graph tracks the cursor 1:1
+                    // regardless of zoom.
+                    pan = CGSize(width: panAtDragStart.width + value.translation.width,
+                                 height: panAtDragStart.height + value.translation.height)
+                }
+            }
+            .onEnded { _ in
+                // Releasing leaves the node's velocity intact, so it carries on and
+                // settles — the momentum the whole simulation exists for.
+                sim.dragging = nil
+                isDraggingNode = false
+                sim.reheat(0.35)
+            }
+    }
+
+    /// Scroll-wheel zoom. SwiftUI has no scroll modifier on macOS, and a *local*
+    /// NSEvent monitor sees only this app's events, so it needs no permission.
+    private func installScrollZoom() {
+        removeScrollZoom()
+        scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in
+            let factor = 1 + event.scrollingDeltaY * 0.006
+            scale = min(4, max(0.25, scale * factor))
+            magnifyBase = scale
+            return event
+        }
+    }
+
+    private func removeScrollZoom() {
+        if let scrollMonitor { NSEvent.removeMonitor(scrollMonitor) }
+        scrollMonitor = nil
+    }
+
+    // MARK: - Simulation
+
+    private func reload(_ size: CGSize, force: Bool = false) {
         guard size.width > 80, size.height > 80 else { return }
-        if !force, laidOutFor == model.papers.count, canvas == size, !nodes.isEmpty { return }
-        canvas = size
-        laidOutFor = model.papers.count
+        if !force, loadedFor == model.papers.count, !sim.bodies.isEmpty { return }
+        loadedFor = model.papers.count
         edges = Relations.edges(in: model.papers)
-        nodes = ForceLayout.layout(ids: model.papers.map(\.arxivID), edges: edges, size: size)
+        var masses: [String: Double] = [:]
+        for p in model.papers { masses[p.arxivID] = Double(radius(p)) / 8.0 }
+        sim.load(ids: model.papers.map(\.arxivID), edges: edges, masses: masses, size: size)
     }
+
+    private func startTicking() {
+        stopTicking()
+        let t = Timer(timeInterval: 1.0 / 60.0, repeats: true) { _ in
+            MainActor.assumeIsolated {
+                guard !sim.isSettled else { return }   // idle costs nothing once still
+                sim.step(centre: CGPoint(x: canvas.width / 2, y: canvas.height / 2))
+            }
+        }
+        RunLoop.main.add(t, forMode: .common)
+        ticker = t
+    }
+
+    private func stopTicking() { ticker?.invalidate(); ticker = nil }
 
     private func node(at point: CGPoint) -> String? {
         var best: (String, CGFloat)?
-        for (id, n) in nodes {
+        for (id, body) in sim.bodies {
             guard let paper = model.papers.first(where: { $0.arxivID == id }) else { continue }
-            let d = hypot(n.position.x - point.x, n.position.y - point.y)
+            let d = hypot(body.position.x - point.x, body.position.y - point.y)
             let r = radius(paper) + 8
             if d <= r, best == nil || d < best!.1 { best = (id, d) }
         }
         return best?.0
     }
 
-    /// Area proportional to citations, as Connected Papers does — so radius follows
-    /// the square root, and a paper cited 100× is 10× the radius of one cited once,
-    /// not 100×.
+    /// Area proportional to citations, so radius follows the square root.
     private func radius(_ paper: Paper) -> CGFloat {
         let t = sqrt(Double(paper.citations)) / sqrt(Double(maxCitations))
         return 7 + CGFloat(t) * 19
@@ -133,9 +224,10 @@ struct GraphView: View {
     }
 
     private func label(_ paper: Paper) -> String {
-        // "Haskins 2026" — Connected Papers labels by first author and year.
         let surname = paper.authors.first.map { name -> String in
-            name.contains(",") ? String(name.split(separator: ",")[0]) : (name.split(separator: " ").last.map(String.init) ?? name)
+            name.contains(",")
+                ? String(name.split(separator: ",")[0])
+                : (name.split(separator: " ").last.map(String.init) ?? name)
         } ?? paper.arxivID
         return paper.year.map { "\(surname) \($0)" } ?? surname
     }
@@ -143,17 +235,20 @@ struct GraphView: View {
     // MARK: - Drawing
 
     private func draw(in context: GraphicsContext, size: CGSize) {
-        // Dimming follows the *hover*, not the selection. Connected Papers works this
-        // way, and it matters: dimming on selection meant the graph sat permanently
-        // faded, since a paper is always selected in the main window.
-        let focus = hovered
+        var context = context
+        let cx = size.width / 2, cy = size.height / 2
+        context.translateBy(x: cx + pan.width, y: cy + pan.height)
+        context.scaleBy(x: scale, y: scale)
+        context.translateBy(x: -cx, y: -cy)
+
+        let focus = hovered ?? sim.dragging
         let selected = model.selectedID
         let neighbours: Set<String> = focus.map { id in
             Set(edges.filter { $0.0 == id || $0.1 == id }.flatMap { [$0.0, $0.1] })
         } ?? []
 
         for (a, b, weight) in edges {
-            guard let pa = nodes[a]?.position, let pb = nodes[b]?.position else { continue }
+            guard let pa = sim.position(a), let pb = sim.position(b) else { continue }
             let touched = focus != nil && (a == focus || b == focus)
             let dim = focus != nil && !touched
             var path = Path()
@@ -161,45 +256,73 @@ struct GraphView: View {
             path.addLine(to: pb)
             context.stroke(path,
                            with: .color(.secondary.opacity(dim ? 0.07 : 0.16 + weight * 0.34)),
-                           lineWidth: touched ? 2.2 : 1.2)
+                           lineWidth: (touched ? 2.2 : 1.2) / scale)
         }
 
-        for (id, n) in nodes {
+        for (id, body) in sim.bodies {
             guard let paper = model.papers.first(where: { $0.arxivID == id }) else { continue }
             let r = radius(paper)
-            let rect = CGRect(x: n.position.x - r, y: n.position.y - r, width: r * 2, height: r * 2)
+            let rect = CGRect(x: body.position.x - r, y: body.position.y - r,
+                              width: r * 2, height: r * 2)
             let isFocus = id == focus
             let isSelected = id == selected
             let dim = focus != nil && !isFocus && !neighbours.contains(id)
-            let fill = tint(paper)
 
-            // A ring in the surface colour keeps overlapping nodes readable.
-            let halo = rect.insetBy(dx: -2, dy: -2)
-            context.fill(Circle().path(in: halo),
-                         with: .color(Color(hex: scheme == .dark ? 0x17181C : 0xFBFBFA)))
-            context.fill(Circle().path(in: rect), with: .color(fill.opacity(dim ? 0.22 : 1.0)))
+            context.fill(Circle().path(in: rect.insetBy(dx: -2, dy: -2)), with: .color(surface))
+            context.fill(Circle().path(in: rect),
+                         with: .color(tint(paper).opacity(dim ? 0.22 : 1.0)))
 
             if isSelected || isFocus {
                 context.stroke(Circle().path(in: rect.insetBy(dx: -3.5, dy: -3.5)),
                                with: .color(.primary.opacity(isSelected ? 0.8 : 0.45)),
-                               lineWidth: isSelected ? 2 : 1.5)
+                               lineWidth: (isSelected ? 2 : 1.5) / scale)
             }
-            // Papers you have written up get a dark centre — the one piece of
-            // information Connected Papers has no equivalent for.
             if paper.isSubstantive {
-                let dot = rect.insetBy(dx: r * 0.62, dy: r * 0.62)
-                context.fill(Circle().path(in: dot),
+                context.fill(Circle().path(in: rect.insetBy(dx: r * 0.62, dy: r * 0.62)),
                              with: .color(.white.opacity(dim ? 0.3 : 0.92)))
             }
 
+            // Labels keep a constant on-screen size, so zooming out doesn't turn the
+            // graph into a wall of overlapping text.
             let text = Text(label(paper))
-                .font(.system(size: 9.5, weight: (isFocus || isSelected) ? .semibold : .regular))
+                .font(.system(size: 9.5 / scale, weight: (isFocus || isSelected) ? .semibold : .regular))
                 .foregroundStyle(dim ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.secondary))
-            context.draw(text, at: CGPoint(x: n.position.x, y: n.position.y + r + 7), anchor: .top)
+            context.draw(text, at: CGPoint(x: body.position.x, y: body.position.y + r + 7 / scale),
+                         anchor: .top)
         }
     }
 
     // MARK: - Chrome
+
+    private var controls: some View {
+        VStack(spacing: 6) {
+            Spacer()
+            HStack(spacing: 6) {
+                // Down here, where it cannot collide with a node near the top.
+                Text("drag to pan · scroll to zoom · drag a paper to move it")
+                    .font(.system(size: 9)).foregroundStyle(.tertiary)
+                Spacer()
+                Button { zoom(1.25) } label: { Image(systemName: "plus.magnifyingglass") }
+                Button { zoom(0.8) } label: { Image(systemName: "minus.magnifyingglass") }
+                Button {
+                    withAnimation(.easeOut(duration: 0.2)) { scale = 1; pan = .zero }
+                    magnifyBase = 1
+                    reload(canvas, force: true)
+                } label: { Image(systemName: "arrow.counterclockwise") }
+                    .help("Reset the view and re-settle the graph")
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+        }
+        .padding(12)
+    }
+
+    private func zoom(_ factor: CGFloat) {
+        withAnimation(.easeOut(duration: 0.15)) {
+            scale = min(4, max(0.25, scale * factor))
+        }
+        magnifyBase = scale
+    }
 
     private var legend: some View {
         HStack(alignment: .center, spacing: 18) {
@@ -227,6 +350,7 @@ struct GraphView: View {
                 .font(.system(size: 9)).foregroundStyle(.tertiary)
         }
         .padding(12)
+        .allowsHitTesting(false)
     }
 
     private func card(_ paper: Paper) -> some View {
@@ -239,9 +363,7 @@ struct GraphView: View {
             HStack(spacing: 8) {
                 if let y = paper.year { Text(String(y)) }
                 Text("\(paper.citations) citations")
-                if paper.verdict != .unset {
-                    Text(paper.verdict.label).fontWeight(.semibold)
-                }
+                if paper.verdict != .unset { Text(paper.verdict.label).fontWeight(.semibold) }
             }
             .font(.system(size: 9)).foregroundStyle(.tertiary)
         }

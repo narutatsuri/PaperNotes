@@ -52,7 +52,7 @@ struct PaperNotesApp: App {
 
     init() {
         let args = CommandLine.arguments
-        if args.contains("--selftest") { SelfTest.run() }
+        if args.contains("--selftest") { MainActor.assumeIsolated { SelfTest.run() } }
         if args.contains("--refresh") { Importer.refresh() }
         if let i = args.firstIndex(of: "--import") {
             Importer.run(Array(args[(i + 1)...]))
