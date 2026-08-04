@@ -52,6 +52,26 @@ enum PDFRefs {
         return String(name[r])
     }
 
+    /// The paper's *own* arXiv id, read from the stamp arXiv prints down the left
+    /// margin of page one — "arXiv:2510.23966v1 [cs.LG] 27 Oct 2025".
+    ///
+    /// Needed because a sensibly-organised library names files "Author Year - Title",
+    /// not by identifier: of 60 PDFs in ~/Papers not one carried an id in its
+    /// filename, while 59 carried it in the banner.
+    static func ownID(in url: URL) -> String? {
+        guard let doc = PDFDocument(url: url), let page = doc.page(at: 0)?.string else { return nil }
+        let range = NSRange(page.startIndex..., in: page)
+        // The banner form first — it is unambiguous. A bare match could pick up a
+        // reference that happens to appear on page one.
+        let banner = try! NSRegularExpression(
+            pattern: #"arXiv[:\s]*([0-9]{4}\.[0-9]{4,5})(v[0-9]+)?\s*\[[a-zA-Z.\-]+\]"#)
+        if let m = banner.firstMatch(in: page, range: range),
+           let r = Range(m.range(at: 1), in: page) { return String(page[r]) }
+        if let m = pattern.firstMatch(in: page, range: range),
+           let r = Range(m.range(at: 1), in: page) { return String(page[r]) }
+        return nil
+    }
+
     /// Title from the PDF's own metadata, or the largest text on page one as a
     /// fallback. Only a hint — the metadata lookup is authoritative.
     static func guessTitle(in url: URL) -> String? {

@@ -52,9 +52,14 @@ enum Importer {
                 continue
             }
             if isDir.boolValue {
-                let items = (try? FileManager.default.contentsOfDirectory(
-                    at: url, includingPropertiesForKeys: nil)) ?? []
-                pdfs += items.filter { $0.pathExtension.lowercased() == "pdf" }
+                // Recursive: a real library is organised into folders, and a
+                // single-level scan found nothing at all in ~/Papers.
+                let walker = FileManager.default.enumerator(
+                    at: url, includingPropertiesForKeys: nil,
+                    options: [.skipsHiddenFiles, .skipsPackageDescendants])
+                while let item = walker?.nextObject() as? URL {
+                    if item.pathExtension.lowercased() == "pdf" { pdfs.append(item) }
+                }
             } else if url.pathExtension.lowercased() == "pdf" {
                 pdfs.append(url)
             }
@@ -66,8 +71,11 @@ enum Importer {
 
         var added = 0, skipped = 0, totalRefs = 0
         for url in pdfs.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
-            guard let id = PDFRefs.idFromFilename(url.lastPathComponent) else {
-                print("  skip (no arXiv id in filename): \(url.lastPathComponent)")
+            // Filename first, then the arXiv banner inside the PDF. Libraries are
+            // named for humans, not for identifiers.
+            guard let id = PDFRefs.idFromFilename(url.lastPathComponent)
+                    ?? PDFRefs.ownID(in: url) else {
+                print("  skip (no arXiv id in filename or on page 1): \(url.lastPathComponent)")
                 skipped += 1
                 continue
             }
@@ -82,6 +90,12 @@ enum Importer {
             paper.title = PDFRefs.guessTitle(in: url) ?? ""
             paper.pdfPath = url.path
             paper.readOn = Date()
+            // The containing folder is a topic label you already curated by hand;
+            // keeping it costs nothing and it is better than any tag I could infer.
+            let folder = url.deletingLastPathComponent().lastPathComponent
+            if !folder.isEmpty, folder != "Papers", folder != "Downloads" {
+                paper.tags = [folder]
+            }
 
             // Detached so the semaphore isn't waiting on the thread doing the work.
             let done = DispatchSemaphore(value: 0)

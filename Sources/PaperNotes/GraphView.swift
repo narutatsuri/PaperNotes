@@ -276,13 +276,45 @@ struct GraphView: View {
                              with: .color(.white.opacity(dim ? 0.3 : 0.92)))
             }
 
-            // Labels keep a constant on-screen size, so zooming out doesn't turn the
-            // graph into a wall of overlapping text.
-            let text = Text(label(paper))
-                .font(.system(size: 9.5 / scale, weight: (isFocus || isSelected) ? .semibold : .regular))
-                .foregroundStyle(dim ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.secondary))
-            context.draw(text, at: CGPoint(x: body.position.x, y: body.position.y + r + 7 / scale),
-                         anchor: .top)
+        }
+
+        // Labels last, and only where they fit. At 65 papers the dense middle was a
+        // wall of overlapping text; the important ones now win the space.
+        // Ordered by citations so the papers that anchor the field keep their label,
+        // with the hovered and selected node always winning.
+        var claimed: [CGRect] = []
+        let ordered = sim.bodies.compactMap { id, body -> (Paper, CGPoint)? in
+            guard let paper = model.papers.first(where: { $0.arxivID == id }) else { return nil }
+            return (paper, body.position)
+        }.sorted { lhs, rhs in
+            let lp = lhs.0.arxivID == focus || lhs.0.arxivID == selected
+            let rp = rhs.0.arxivID == focus || rhs.0.arxivID == selected
+            if lp != rp { return lp }
+            return lhs.0.citations > rhs.0.citations
+        }
+
+        for (paper, position) in ordered {
+            let isFocus = paper.arxivID == focus
+            let isSelected = paper.arxivID == selected
+            let dim = focus != nil && !isFocus && !neighbours.contains(paper.arxivID)
+            let text = label(paper)
+            let r = radius(paper)
+
+            // Rough box: the exact metrics are not available inside Canvas, and an
+            // approximation is enough to keep labels off one another.
+            let width = CGFloat(text.count) * 5.2 / scale
+            let height = 12 / scale
+            let origin = CGPoint(x: position.x - width / 2, y: position.y + r + 5 / scale)
+            let box = CGRect(origin: origin, size: CGSize(width: width, height: height))
+            guard !claimed.contains(where: { $0.intersects(box) }) else { continue }
+            claimed.append(box.insetBy(dx: -2 / scale, dy: -1 / scale))
+
+            context.draw(
+                Text(text)
+                    .font(.system(size: 9.5 / scale,
+                                  weight: (isFocus || isSelected) ? .semibold : .regular))
+                    .foregroundStyle(dim ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.secondary)),
+                at: CGPoint(x: position.x, y: position.y + r + 5 / scale), anchor: .top)
         }
     }
 
