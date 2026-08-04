@@ -55,11 +55,10 @@ struct GraphView: View {
     // Viewport
     @State private var scale: CGFloat = 1
     @State private var pan: CGSize = .zero
-    @State private var panAtDragStart: CGSize = .zero
+    @State private var gesture = ViewportGesture()
     @State private var magnifyBase: CGFloat = 1
 
     @State private var hovered: String?
-    @State private var isDraggingNode = false
     @State private var scrollMonitor: Any?
     @State private var ticker: Timer?
 
@@ -128,31 +127,26 @@ struct GraphView: View {
     private var dragGesture: some Gesture {
         DragGesture(minimumDistance: 0)
             .onChanged { value in
-                let start = world(value.startLocation, in: canvas)
-                if !isDraggingNode, sim.dragging == nil {
-                    if let hit = node(at: start) {
-                        sim.dragging = hit
-                        isDraggingNode = true
-                        model.select(hit)
-                    } else {
-                        panAtDragStart = pan
-                    }
-                }
-                if isDraggingNode {
+                // began() is idempotent — it records the origin once. Re-recording it
+                // each frame against a cumulative translation is what made the pan
+                // accelerate off-screen.
+                gesture.began(hit: node(at: world(value.startLocation, in: canvas)),
+                              currentPan: pan)
+                if let id = gesture.draggedNode {
+                    if sim.dragging != id { sim.dragging = id; model.select(id) }
                     sim.dragTarget = world(value.location, in: canvas)
                     sim.reheat()
-                } else {
+                } else if gesture.isPanning {
                     // Pan in screen space, so the graph tracks the cursor 1:1
                     // regardless of zoom.
-                    pan = CGSize(width: panAtDragStart.width + value.translation.width,
-                                 height: panAtDragStart.height + value.translation.height)
+                    pan = gesture.pan(for: value.translation)
                 }
             }
             .onEnded { _ in
                 // Releasing leaves the node's velocity intact, so it carries on and
                 // settles — the momentum the whole simulation exists for.
+                gesture.ended()
                 sim.dragging = nil
-                isDraggingNode = false
                 sim.reheat(0.35)
             }
     }

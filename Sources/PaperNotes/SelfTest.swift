@@ -256,6 +256,29 @@ enum SelfTest {
         check("distance encodes similarity", span("x", "y") < span("p", "q"),
               String(format: "strong pair %.0f pt, weak pair %.0f pt", span("x", "y"), span("p", "q")))
 
+        // --- viewport gesture. This is what actually sent the graph to Narnia:
+        //     the simulation was contained the whole time.
+        var vp = ViewportGesture()
+        vp.began(hit: nil, currentPan: .zero)
+        // A drag translates cumulatively: 10, 20, 30 as the cursor keeps moving.
+        let p1 = vp.pan(for: CGSize(width: 10, height: 0))
+        vp.began(hit: nil, currentPan: p1)          // the erroneous re-baseline
+        let p2 = vp.pan(for: CGSize(width: 20, height: 0))
+        vp.began(hit: nil, currentPan: p2)
+        let p3 = vp.pan(for: CGSize(width: 30, height: 0))
+        check("pan follows the cursor 1:1", p3.width == 30,
+              String(format: "%.0f pt after a 30 pt drag (quadratic growth gives 60)", p3.width))
+        check("the origin is captured once", vp.isPanning)
+
+        vp.ended()
+        vp.began(hit: "n1", currentPan: .zero)
+        check("a hit starts a node drag, not a pan", vp.draggedNode == "n1" && !vp.isPanning)
+        vp.began(hit: nil, currentPan: CGSize(width: 99, height: 99))
+        check("mode cannot change mid-gesture", vp.draggedNode == "n1",
+              "a wobble off the node must not turn a node drag into a pan")
+        vp.ended()
+        check("ending resets", vp.mode == .idle)
+
         // --- the graph, on real papers
         // Whichever of these has PDFs — directories get reorganised, and a test that
         // silently skips is worse than one that looks somewhere else.
