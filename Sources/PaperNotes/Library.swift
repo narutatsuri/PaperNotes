@@ -111,6 +111,20 @@ final class Library {
         return target
     }
 
+    /// Removes the note and its stored PDF. The PDF goes too — leaving a 4 MB
+    /// orphan behind for every deleted paper is how a store silently fills up.
+    func delete(_ paper: Paper) {
+        let fm = FileManager.default
+        if let match = (try? fm.contentsOfDirectory(at: Self.papersDir, includingPropertiesForKeys: nil))?
+            .first(where: { $0.lastPathComponent.hasPrefix(paper.arxivID) }) {
+            try? fm.removeItem(at: match)
+        }
+        let stored = Self.pdfStore.appendingPathComponent("\(PDFRefs.normalise(paper.arxivID)).pdf")
+        if fm.fileExists(atPath: stored.path) { try? fm.removeItem(at: stored) }
+        reload()
+        Git.commit(at: Self.root, message: "remove: \(paper.title.isEmpty ? paper.arxivID : String(paper.title.prefix(60)))")
+    }
+
     private func commitMessage(for paper: Paper) -> String {
         let name = paper.title.isEmpty ? paper.arxivID : paper.title
         return "notes: \(name.prefix(60))"

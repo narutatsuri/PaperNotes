@@ -25,6 +25,8 @@ final class AppModel {
     var isBusy = false
     var showingAdd = false
     var unpushed = 0
+    var sort: SortOrder = .published
+    var confirmDelete: Paper?
 
     private var pushTimer: Timer?
 
@@ -42,9 +44,24 @@ final class AppModel {
         pushTimer = t
     }
 
+    func delete(_ paper: Paper) {
+        Library.shared.delete(paper)
+        if selectedID == paper.arxivID { selectedID = nil; draft = nil; related = [] }
+        refresh()
+        status = "Removed \(paper.title.isEmpty ? paper.arxivID : String(paper.title.prefix(40)))"
+    }
+
+    func toggleStar(_ paper: Paper) {
+        var p = paper
+        p.starred.toggle()
+        Library.shared.save(p)
+        if draft?.arxivID == p.arxivID { draft?.starred = p.starred }
+        refresh()
+    }
+
     func refresh() {
         Library.shared.reload()
-        papers = Library.shared.papers
+        papers = SortOrder.apply(sort, to: Library.shared.papers)
         unpushed = Git.unpushedCount
         if let id = selectedID { select(id) }
     }

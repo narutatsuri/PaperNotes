@@ -78,6 +78,19 @@ struct ContentView: View {
         }
         .frame(minWidth: 980, minHeight: 600)
         .sheet(isPresented: $model.showingAdd) { AddPaperSheet(model: model) }
+        .alert("Delete this paper?",
+               isPresented: Binding(get: { model.confirmDelete != nil },
+                                    set: { if !$0 { model.confirmDelete = nil } })) {
+            Button("Cancel", role: .cancel) { model.confirmDelete = nil }
+            Button("Delete", role: .destructive) {
+                if let p = model.confirmDelete { model.delete(p) }
+                model.confirmDelete = nil
+            }
+        } message: {
+            Text(model.confirmDelete.map {
+                "\"\($0.title.isEmpty ? $0.arxivID : $0.title)\" and its stored PDF will be removed. The note is in git, so it can be recovered from history."
+            } ?? "")
+        }
         .onDrop(of: [.fileURL], isTargeted: nil) { providers in
             for p in providers {
                 _ = p.loadObject(ofClass: URL.self) { url, _ in
@@ -119,6 +132,16 @@ struct ContentView: View {
 
     private var sidebar: some View {
         List(selection: Binding(get: { model.selectedID }, set: { if let v = $0 { model.select(v) } })) {
+            Section {
+                Picker("Sort", selection: Binding(
+                    get: { model.sort },
+                    set: { model.sort = $0; model.refresh() })) {
+                    ForEach(SortOrder.allCases) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.menu)
+                .controlSize(.small)
+                .labelsHidden()
+            }
             Section("Read · \(model.papers.filter(\.isSubstantive).count) of \(model.papers.count)") {
                 ForEach(model.papers) { p in
                     VStack(alignment: .leading, spacing: 2) {
@@ -127,6 +150,11 @@ struct ContentView: View {
                             .foregroundStyle(p.isSubstantive ? .primary : .secondary)
                             .lineLimit(2)
                         HStack(spacing: 6) {
+                            if p.starred {
+                                Image(systemName: "star.fill")
+                                    .font(.system(size: 8))
+                                    .foregroundStyle(Color(hex: 0xEDA100))
+                            }
                             if p.verdict != .unset {
                                 Text(p.verdict.label)
                                     .font(.system(size: 8, weight: .semibold))
@@ -141,6 +169,18 @@ struct ContentView: View {
                     }
                     .padding(.vertical, 2)
                     .tag(p.arxivID)
+                    .contextMenu {
+                        Button(p.starred ? "Remove star" : "Star this paper") {
+                            model.toggleStar(p)
+                        }
+                        if !p.pdfPath.isEmpty {
+                            Button("Open PDF") { model.startReading(p) }
+                        }
+                        Divider()
+                        // Destructive, and it takes the stored PDF with it, so it
+                        // asks first rather than relying on undo that does not exist.
+                        Button("Delete…", role: .destructive) { model.confirmDelete = p }
+                    }
                 }
             }
         }

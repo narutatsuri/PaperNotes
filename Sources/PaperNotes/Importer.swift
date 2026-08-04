@@ -103,9 +103,20 @@ enum Importer {
         for url in pdfs.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
             // Filename first, then the arXiv banner inside the PDF. Libraries are
             // named for humans, not for identifiers.
-            guard let id = PDFRefs.idFromFilename(url.lastPathComponent)
-                    ?? PDFRefs.ownID(in: url) else {
-                print("  skip (no arXiv id in filename or on page 1): \(url.lastPathComponent)")
+            var resolved = PDFRefs.idFromFilename(url.lastPathComponent) ?? PDFRefs.ownID(in: url)
+            if resolved == nil {
+                // Third try: search by title. Some publishers strip the arXiv banner.
+                let guess = PDFRefs.guessTitle(in: url)
+                    ?? url.deletingPathExtension().lastPathComponent
+                let waiter = DispatchSemaphore(value: 0)
+                var found: String?
+                Task.detached { found = await Metadata.arxivID(forTitle: guess); waiter.signal() }
+                _ = waiter.wait(timeout: .now() + 25)
+                resolved = found
+                if found != nil { print("  (resolved by title search)") }
+            }
+            guard let id = resolved else {
+                print("  skip (no arXiv id in filename, page 1, or by title): \(url.lastPathComponent)")
                 skipped += 1
                 continue
             }

@@ -52,6 +52,16 @@ enum PDFRefs {
         return String(name[r])
     }
 
+    /// First `pages` pages as plain text, for feeding a judge.
+    static func text(of url: URL, pages: Int) -> String {
+        guard let doc = PDFDocument(url: url) else { return "" }
+        var out = ""
+        for i in 0..<min(pages, doc.pageCount) {
+            out += (doc.page(at: i)?.string ?? "") + "\n"
+        }
+        return out
+    }
+
     /// The paper's *own* arXiv id, read from the stamp arXiv prints down the left
     /// margin of page one — "arXiv:2510.23966v1 [cs.LG] 27 Oct 2025".
     ///

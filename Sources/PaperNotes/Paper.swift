@@ -38,6 +38,9 @@ struct Paper: Identifiable, Equatable {
     /// Times cited, from OpenAlex. Drives node size in the graph, the way
     /// Connected Papers sizes by citation count.
     var citations: Int = 0
+    /// Thumbs-up. Starred papers count for more when ranking recommendations, so
+    /// "more like this" has something concrete to work from.
+    var starred: Bool = false
 
     var id: String { arxivID }
 
@@ -125,6 +128,7 @@ extension Paper {
         if !refs.isEmpty { out += "refs: \(refs.joined(separator: ", "))\n" }
         if !pdfPath.isEmpty { out += "pdf: \(pdfPath)\n" }
         if citations > 0 { out += "cited: \(citations)\n" }
+        if starred { out += "starred: true\n" }
         out += "---\n\n"
         out += body.hasSuffix("\n") ? body : body + "\n"
         return out
@@ -161,6 +165,7 @@ extension Paper {
         self.refs = Self.list(front["refs"], separator: ",")
         self.pdfPath = front["pdf"] ?? ""
         self.citations = front["cited"].flatMap(Int.init) ?? 0
+        self.starred = (front["starred"] ?? "") == "true"
         self.body = lines[(close + 1)...].joined(separator: "\n")
             .trimmingCharacters(in: .newlines)
     }

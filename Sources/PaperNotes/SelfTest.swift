@@ -279,6 +279,60 @@ enum SelfTest {
         vp.ended()
         check("ending resets", vp.mode == .idle)
 
+        // --- recommender
+        func withRefs(_ id: String, _ refs: [String], starred: Bool = false) -> Paper {
+            var q = Paper(arxivID: id); q.refs = refs; q.starred = starred; q.title = "T" + id
+            return q
+        }
+        let recLib = [
+            withRefs("1000.00001", ["9000.00001", "9000.00002", "1000.00002"]),
+            withRefs("1000.00002", ["9000.00001", "9000.00003"]),
+            withRefs("1000.00003", ["9000.00001", "9000.00002"])
+        ]
+        let cands = Recommender.candidates(from: recLib, minimumCiting: 2)
+        check("recommends what the library keeps citing",
+              cands.first?.arxivID == "9000.00001",
+              "cited by \(cands.first?.citedByYours.count ?? 0) of 3")
+        check("never recommends a paper already read",
+              !cands.contains { $0.arxivID == "1000.00002" },
+              "1000.00002 is cited by another paper but is already in the library")
+        check("below-threshold candidates are dropped",
+              !cands.contains { $0.arxivID == "9000.00003" }, "cited once, threshold 2")
+
+        // Starring must actually change the ranking, or the thumbs-up is decorative.
+        let starLib = [
+            withRefs("1000.00001", ["9000.00007"], starred: true),
+            withRefs("1000.00002", ["9000.00008"]),
+            withRefs("1000.00003", ["9000.00008"])
+        ]
+        let starRanked = Recommender.candidates(from: starLib, minimumCiting: 2)
+        check("starring outranks raw count",
+              starRanked.first?.arxivID == "9000.00007",
+              "one starred citer (weight 3) beats two unstarred (weight 2)")
+
+        let parsed = Recommender.parseVerdict("VERDICT: ESSENTIAL\nWHY: introduces GRPO.")
+        check("judge reply parses", parsed.verdict == "ESSENTIAL" && parsed.reason.contains("GRPO"))
+        let junk = Recommender.parseVerdict("I think this paper is quite good actually")
+        check("unparseable judge reply is flagged", junk.verdict == "UNRATED",
+              "never silently presented as a real verdict")
+
+        // --- sort orders
+        func dated(_ id: String, _ year: Int?, cites: Int = 0, read: Bool = false) -> Paper {
+            var q = Paper(arxivID: id); q.year = year; q.citations = cites
+            q.title = "T" + id
+            if read { q.body = Paper.template + "\nwrote something" }
+            return q
+        }
+        let mixed = [dated("a", nil), dated("b", 2020, cites: 50), dated("c", 2026, cites: 1, read: true)]
+        let byDate = SortOrder.apply(.published, to: mixed)
+        check("undated papers sink", byDate.first?.arxivID == "c" && byDate.last?.arxivID == "a",
+              "a nil year must not float to the top")
+        check("most cited sorts correctly",
+              SortOrder.apply(.citations, to: mixed).first?.arxivID == "b")
+        check("unread first puts unread ahead of read",
+              SortOrder.apply(.unread, to: mixed).last?.arxivID == "c",
+              "c is the only one with a note written")
+
         // --- the graph, on real papers
         // Whichever of these has PDFs — directories get reorganised, and a test that
         // silently skips is worse than one that looks somewhere else.
