@@ -17,7 +17,17 @@ enum Snapshot {
         Library.shared.bootstrap()
         let model = AppModel.shared
         model.refresh()
-        if let first = model.papers.first { model.select(first.arxivID) }
+        // The paper with the most relations, not simply the first: the related strip
+        // is only present when there are relations, so selecting an unconnected paper
+        // measures the one case that cannot show the fault.
+        let richest = model.papers.max {
+            Relations.related(to: $0, in: model.papers).count
+                < Relations.related(to: $1, in: model.papers).count
+        }
+        if let richest {
+            model.select(richest.arxivID)
+            print("selected \(richest.arxivID) with \(model.related.count) relation(s)")
+        }
 
         // The editor pane, not ContentView: NavigationSplitView rasterises as a
         // prohibition glyph under ImageRenderer, and the layout under test is in here.
@@ -27,14 +37,26 @@ enum Snapshot {
         // what height the layout *demands*. A demand far above the window is exactly
         // what pushes content out of view, and clamping the frame hides it.
         if height <= 0 {
-            let probe = EditorPane(model: model, leftWidth: width0).frame(width: width)
-            let sizer = ImageRenderer(content: probe)
-            sizer.scale = 1
-            let demanded = sizer.nsImage?.size ?? .zero
-            print(String(format: "intrinsic height at width %.0f: %.0f pt", width, demanded.height))
-            if demanded.height > 1200 {
-                print("  ^ far taller than any window — this is the overflow")
+            // Every paper, because the reported fault appears when the selection
+            // changes. A height that varies between papers is the layout shifting
+            // under the reader; a constant one means the pane is stable.
+            var heights: [Double] = []
+            for paper in model.papers {
+                model.select(paper.arxivID)
+                let probe = EditorPane(model: model, leftWidth: width0).frame(width: width)
+                let sizer = ImageRenderer(content: probe)
+                sizer.scale = 1
+                let h = Double(sizer.nsImage?.size.height ?? 0)
+                heights.append(h)
+                print(String(format: "  %-12s %4.0f pt  %2d relation(s)  %@",
+                             (paper.arxivID as NSString).utf8String!, h,
+                             model.related.count, String(paper.title.prefix(38))))
             }
+            let spread = (heights.max() ?? 0) - (heights.min() ?? 0)
+            print(String(format: "\nspread across papers: %.0f pt", spread))
+            print(spread < 1
+                  ? "stable — selection does not move the layout"
+                  : "UNSTABLE — the pane resizes when you click a different paper")
             exit(0)
         }
 

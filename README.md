@@ -216,3 +216,28 @@ from the six-segment picker sharing a row with the metadata; it now has its own.
 
 **The limitation is real.** Anything caused by the `NavigationSplitView` wrapper, the
 toolbar, or safe-area insets is outside what this can see.
+
+Passing a height of `0` switches it from rendering to **measuring**: it walks every
+paper in the library and prints the height the editor demands for each.
+
+```
+2512.20798  515 pt   1 relation(s)
+2312.16730  474 pt   0 relation(s)     <- 41pt shorter
+spread across papers: 41 pt
+UNSTABLE - the pane resizes when you click a different paper
+```
+
+That is what caught the real bug. The related strip was 54pt tall for a connected
+paper and one line of text for an unconnected one, so every click between the two
+moved everything above it by 41pt. Both the strip and the cards inside it now have
+fixed heights, and the spread is 0.
+
+**Layout rules this app learned the hard way**, all of which cost a round-trip:
+
+- `GeometryReader` is greedy in both axes and reports no ideal size; inside a `VStack`
+  it shoves its siblings out of the frame.
+- A horizontal `ScrollView` is still flexible *vertically*.
+- Anything whose height depends on the selection must be given a fixed height, or the
+  layout moves under the reader.
+- One child of the content stack should carry `layoutPriority(1)` and no `minHeight`,
+  so it absorbs the slack instead of inflating the stack.

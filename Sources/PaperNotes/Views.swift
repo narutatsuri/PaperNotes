@@ -231,6 +231,9 @@ private struct NoteHeader: View {
         VStack(alignment: .leading, spacing: 6) {
             Text(paper.title.isEmpty ? paper.arxivID : paper.title)
                 .font(.system(size: 16, weight: .semibold))
+                // Two lines maximum. A long title would otherwise change the header's
+                // height on every selection and shove the panes below it around.
+                .lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
                 if !paper.authors.isEmpty {
@@ -275,6 +278,11 @@ private struct RelatedPanel: View {
                 Text("Nothing yet — the graph fills in as you add papers that cite each other.")
                     .font(.system(size: 10)).foregroundStyle(.tertiary)
             } else {
+                // Fixed height, and fixed-height cards inside it. A horizontal
+                // ScrollView is still flexible *vertically*, which made this a second
+                // greedy child in a VStack that already has one — and its content
+                // height changes with the selection, so the layout shifted whenever a
+                // different paper was clicked.
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         ForEach(model.related) { r in
@@ -287,8 +295,9 @@ private struct RelatedPanel: View {
                                         .font(.system(size: 11))
                                         .lineLimit(2)
                                         .multilineTextAlignment(.leading)
+                                    Spacer(minLength: 0)
                                 }
-                                .frame(width: 190, alignment: .leading)
+                                .frame(width: 190, height: 38, alignment: .topLeading)
                                 .padding(8)
                                 .background(RoundedRectangle(cornerRadius: 6).fill(.quinary))
                             }
@@ -296,9 +305,14 @@ private struct RelatedPanel: View {
                         }
                     }
                 }
+                .frame(height: 54)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        // A constant height whether or not there are relations. Otherwise the strip
+        // is 54pt for a connected paper and one line of text for an unconnected one,
+        // and everything above it jumps by ~41pt each time the selection changes —
+        // measured across the library before this was fixed.
+        .frame(maxWidth: .infinity, minHeight: 73, maxHeight: 73, alignment: .topLeading)
     }
 }
 
