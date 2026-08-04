@@ -60,9 +60,13 @@ enum Snapshot {
             exit(0)
         }
 
-        let view = EditorPane(model: model, leftWidth: width0)
-            .frame(width: width, height: height)
-            .background(Color(nsColor: .windowBackgroundColor))
+        let wantsGraph = arguments.contains("graph")
+        let view = AnyView(
+            wantsGraph
+                ? AnyView(GraphView(model: model).frame(width: width, height: height))
+                : AnyView(EditorPane(model: model, leftWidth: width0).frame(width: width, height: height))
+        )
+        .background(Color(nsColor: .windowBackgroundColor))
 
         let renderer = ImageRenderer(content: view)
         renderer.scale = 2

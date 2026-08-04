@@ -13,6 +13,9 @@ enum Metadata {
         var authors: [String]
         var year: Int?
         var venue: String
+        /// Times cited. Present even for recent preprints where the reference
+        /// list comes back empty, so it is safe to rely on for node size.
+        var citations: Int
     }
 
     static func fetch(arxivID: String) async -> Result? {
@@ -37,6 +40,7 @@ enum Metadata {
         return Result(title: title,
                       authors: Array(authors.prefix(12)),
                       year: json["publication_year"] as? Int,
-                      venue: venue ?? "arXiv")
+                      venue: venue ?? "arXiv",
+                      citations: json["cited_by_count"] as? Int ?? 0)
     }
 }

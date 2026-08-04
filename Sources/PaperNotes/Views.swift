@@ -45,6 +45,22 @@ struct SplitPane<Left: View, Right: View>: View {
     }
 }
 
+/// In the window's own status bar rather than the toolbar — the graph is the point
+/// of the app and a menu-only shortcut hid it completely.
+struct GraphButton: View {
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Button {
+            openWindow(id: "graph")
+            NSApp.activate(ignoringOtherApps: true)
+        } label: {
+            Label("Graph", systemImage: "circle.hexagongrid")
+        }
+        .controlSize(.small)
+    }
+}
+
 struct ContentView: View {
     @Bindable var model: AppModel
     @State private var editorWidth: CGFloat = 520
@@ -215,6 +231,7 @@ extension ContentView {
                 set: { Prefs.pushEnabled = $0; if $0 { model.pushIfEnabled() } }))
                 .toggleStyle(.checkbox)
                 .font(.system(size: 10))
+            GraphButton()
             Button("Save") { model.save() }
                 .keyboardShortcut("s", modifiers: .command)
         }

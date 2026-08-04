@@ -6,6 +6,42 @@ import Foundation
 /// can be catalogued without seven Preview windows appearing. Imported papers carry
 /// no note, so they show as "catalogued only" until you actually read them.
 enum Importer {
+    /// `--refresh` — re-fetch metadata for papers already in the library, without
+    /// touching their notes. Needed whenever a new metadata field is added, since
+    /// import deliberately skips anything already present.
+    static func refresh() -> Never {
+        MainActor.assumeIsolated { Library.shared.bootstrap() }
+        let papers = MainActor.assumeIsolated { Library.shared.papers }
+        var updated = 0
+        for var paper in papers {
+            let done = DispatchSemaphore(value: 0)
+            var fetched: Metadata.Result?
+            let id = paper.arxivID
+            Task.detached {
+                fetched = await Metadata.fetch(arxivID: id)
+                done.signal()
+            }
+            _ = done.wait(timeout: .now() + 25)
+            guard let m = fetched else {
+                print("  ? \(paper.arxivID) — lookup failed")
+                continue
+            }
+            paper.title = m.title
+            paper.authors = m.authors
+            paper.year = m.year
+            paper.venue = m.venue
+            paper.citations = m.citations
+            MainActor.assumeIsolated { Library.shared.save(paper) }
+            updated += 1
+            print(String(format: "  ✓ %-12s %5d citations  %@",
+                         (paper.arxivID as NSString).utf8String!, m.citations,
+                         String(m.title.prefix(46))))
+            Thread.sleep(forTimeInterval: 0.35)
+        }
+        print("\nrefreshed \(updated) of \(papers.count)")
+        exit(0)
+    }
+
     static func run(_ arguments: [String]) -> Never {
         var pdfs: [URL] = []
         for path in arguments {
@@ -60,6 +96,7 @@ enum Importer {
                 paper.authors = m.authors
                 paper.year = m.year
                 paper.venue = m.venue
+                paper.citations = m.citations
             }
 
             MainActor.assumeIsolated { Library.shared.save(paper) }

@@ -35,6 +35,9 @@ struct Paper: Identifiable, Equatable {
     var body: String = Paper.template
     /// Set when the note came from a PDF, so it can be reopened for reading.
     var pdfPath: String = ""
+    /// Times cited, from OpenAlex. Drives node size in the graph, the way
+    /// Connected Papers sizes by citation count.
+    var citations: Int = 0
 
     var id: String { arxivID }
 
@@ -121,6 +124,7 @@ extension Paper {
         if !tags.isEmpty { out += "tags: \(tags.joined(separator: ", "))\n" }
         if !refs.isEmpty { out += "refs: \(refs.joined(separator: ", "))\n" }
         if !pdfPath.isEmpty { out += "pdf: \(pdfPath)\n" }
+        if citations > 0 { out += "cited: \(citations)\n" }
         out += "---\n\n"
         out += body.hasSuffix("\n") ? body : body + "\n"
         return out
@@ -156,6 +160,7 @@ extension Paper {
         self.tags = Self.list(front["tags"], separator: ",")
         self.refs = Self.list(front["refs"], separator: ",")
         self.pdfPath = front["pdf"] ?? ""
+        self.citations = front["cited"].flatMap(Int.init) ?? 0
         self.body = lines[(close + 1)...].joined(separator: "\n")
             .trimmingCharacters(in: .newlines)
     }

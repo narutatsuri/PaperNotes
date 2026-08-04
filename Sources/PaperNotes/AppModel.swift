@@ -114,6 +114,7 @@ final class AppModel {
             paper.authors = meta.authors
             paper.year = meta.year
             paper.venue = meta.venue
+            paper.citations = meta.citations
         }
         paper.readOn = Date()
 
