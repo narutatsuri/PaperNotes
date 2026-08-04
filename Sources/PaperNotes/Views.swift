@@ -17,10 +17,28 @@ struct ContentView: View {
             ToolbarItem {
                 if model.isBusy { ProgressView().controlSize(.small) }
             }
+            ToolbarItem {
+                if let d = model.draft, !d.pdfPath.isEmpty {
+                    Button { model.startReading(d) } label: {
+                        Label("Read", systemImage: "doc.richtext")
+                    }
+                    .help("Open the PDF and move this window to another display")
+                }
+            }
         }
         .sheet(isPresented: $model.showingAdd) { AddPaperSheet(model: model) }
         .safeAreaInset(edge: .bottom) { statusBar }
-        .frame(minWidth: 900, minHeight: 560)
+        .frame(minWidth: 980, minHeight: 600)
+        // Dropping a PDF straight onto the window is the same path as Finder's menu.
+        .onDrop(of: [.fileURL], isTargeted: nil) { providers in
+            for p in providers {
+                _ = p.loadObject(ofClass: URL.self) { url, _ in
+                    guard let url else { return }
+                    Task { @MainActor in model.ingest(fileURL: url) }
+                }
+            }
+            return true
+        }
         .task { model.bootstrap() }
     }
 
@@ -41,9 +59,8 @@ struct ContentView: View {
                                     .background(Capsule().fill(.quaternary))
                             }
                             Text(p.arxivID).font(.system(size: 9).monospaced())
-                            if !p.refs.isEmpty {
-                                Text("\(p.refs.count) refs").font(.system(size: 9))
-                            }
+                            if !p.refs.isEmpty { Text("\(p.refs.count) refs").font(.system(size: 9)) }
+                            if !p.pdfPath.isEmpty { Image(systemName: "doc").font(.system(size: 8)) }
                         }
                         .foregroundStyle(.tertiary)
                     }
@@ -52,7 +69,7 @@ struct ContentView: View {
                 }
             }
         }
-        .frame(minWidth: 260)
+        .frame(minWidth: 250)
     }
 
     private var placeholder: some View {
@@ -60,8 +77,9 @@ struct ContentView: View {
             Image(systemName: "doc.text.magnifyingglass")
                 .font(.system(size: 30)).foregroundStyle(.tertiary)
             Text("Add a paper to begin").foregroundStyle(.secondary)
-            Text("Drop a PDF or paste an arXiv id.")
+            Text("Drop a PDF here, or right-click one in Finder →\nServices → Add to Paper Notes.")
                 .font(.system(size: 11)).foregroundStyle(.tertiary)
+                .multilineTextAlignment(.center)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -69,39 +87,34 @@ struct ContentView: View {
     @ViewBuilder
     private var editor: some View {
         if let draft = model.draft {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    NoteHeader(model: model, paper: draft)
-                    Prompt(title: "Claim, in my words",
-                           hint: "The argument as you'd tell a colleague — not the abstract.",
-                           text: Binding(get: { model.draft?.claim ?? "" },
-                                         set: { model.draft?.claim = $0 }), minHeight: 90)
-                    Prompt(title: "Evidence — what convinced me, or didn't",
-                           hint: "Which result carries the claim? Sample size, baselines, seeds.",
-                           text: Binding(get: { model.draft?.evidence ?? "" },
-                                         set: { model.draft?.evidence = $0 }), minHeight: 80)
-                    Prompt(title: "This would be wrong if",
-                           hint: "The assumption the whole thing rests on.",
-                           text: Binding(get: { model.draft?.wrongIf ?? "" },
-                                         set: { model.draft?.wrongIf = $0 }), minHeight: 60)
-                    Prompt(title: "What I didn't understand",
-                           hint: "The most useful field here. Confusion is where the next paper comes from.",
-                           text: Binding(get: { model.draft?.confusions ?? "" },
-                                         set: { model.draft?.confusions = $0 }), minHeight: 70)
-                    RelatedPanel(model: model)
+            VStack(spacing: 0) {
+                NoteHeader(model: model, paper: draft).padding(16)
+                Divider()
+                // Write on the left, see it rendered on the right. Live inline
+                // rendering would fight the text cursor; a split does not.
+                HSplitView {
+                    TextEditor(text: Binding(
+                        get: { model.draft?.body ?? "" },
+                        set: { model.draft?.body = $0 }))
+                        .font(.system(size: 12.5, design: .monospaced))
+                        .lineSpacing(2)
+                        .padding(10)
+                        .frame(minWidth: 300)
+                    MarkdownPreview(markdown: draft.body)
+                        .frame(minWidth: 300)
                 }
-                .padding(20)
+                Divider()
+                RelatedPanel(model: model).padding(14)
             }
         }
     }
 
     private var statusBar: some View {
         HStack(spacing: 10) {
-            Text(model.status).font(.system(size: 10)).foregroundStyle(.secondary)
+            Text(model.status).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
             Spacer()
             if model.unpushed > 0 {
-                Text("\(model.unpushed) unpushed")
-                    .font(.system(size: 10)).foregroundStyle(.tertiary)
+                Text("\(model.unpushed) unpushed").font(.system(size: 10)).foregroundStyle(.tertiary)
             }
             Toggle("Push to GitHub", isOn: Binding(
                 get: { Prefs.pushEnabled },
@@ -121,50 +134,32 @@ private struct NoteHeader: View {
     let paper: Paper
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: 6) {
             Text(paper.title.isEmpty ? paper.arxivID : paper.title)
-                .font(.system(size: 17, weight: .semibold))
+                .font(.system(size: 16, weight: .semibold))
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
                 if !paper.authors.isEmpty {
                     Text(paper.authors.prefix(3).joined(separator: ", ")
                          + (paper.authors.count > 3 ? " et al." : ""))
+                        .lineLimit(1)
                 }
                 if let y = paper.year { Text(String(y)) }
-                if !paper.venue.isEmpty { Text(paper.venue) }
+                if !paper.venue.isEmpty { Text(paper.venue).lineLimit(1) }
                 Link("arXiv", destination: URL(string: "https://arxiv.org/abs/\(paper.arxivID)")!)
+                Spacer()
+                Picker("", selection: Binding(
+                    get: { model.draft?.verdict ?? .unset },
+                    set: { model.draft?.verdict = $0 })) {
+                    ForEach(Verdict.allCases, id: \.self) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .controlSize(.small)
+                .labelsHidden()
+                .frame(width: 300)
             }
             .font(.system(size: 10))
             .foregroundStyle(.secondary)
-
-            Picker("Verdict", selection: Binding(
-                get: { model.draft?.verdict ?? .unset },
-                set: { model.draft?.verdict = $0 })) {
-                ForEach(Verdict.allCases, id: \.self) { Text($0.label).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            .controlSize(.small)
-            .labelsHidden()
-        }
-    }
-}
-
-private struct Prompt: View {
-    let title: String
-    let hint: String
-    @Binding var text: String
-    var minHeight: CGFloat = 70
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(title).font(.system(size: 12, weight: .medium))
-            Text(hint).font(.system(size: 9)).foregroundStyle(.tertiary)
-            TextEditor(text: $text)
-                .font(.system(size: 12))
-                .frame(minHeight: minHeight)
-                .padding(6)
-                .background(RoundedRectangle(cornerRadius: 6).fill(.quinary))
-                .overlay(RoundedRectangle(cornerRadius: 6).stroke(.quaternary, lineWidth: 0.5))
         }
     }
 }
@@ -174,33 +169,37 @@ private struct RelatedPanel: View {
     @Bindable var model: AppModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 5) {
             Text("Connected to what you've read")
-                .font(.system(size: 12, weight: .medium))
+                .font(.system(size: 11, weight: .medium))
             if model.related.isEmpty {
                 Text("Nothing yet — the graph fills in as you add papers that cite each other.")
                     .font(.system(size: 10)).foregroundStyle(.tertiary)
             } else {
-                ForEach(model.related) { r in
-                    Button { model.select(r.other.arxivID) } label: {
-                        HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            Text(r.explanation)
-                                .font(.system(size: 9, weight: .medium))
-                                .padding(.horizontal, 5).padding(.vertical, 1.5)
-                                .background(Capsule().fill(.quaternary))
-                            Text(r.other.title.isEmpty ? r.other.arxivID : r.other.title)
-                                .font(.system(size: 11))
-                                .lineLimit(1)
-                            Spacer()
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(model.related) { r in
+                            Button { model.select(r.other.arxivID) } label: {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(r.explanation)
+                                        .font(.system(size: 9, weight: .medium))
+                                        .foregroundStyle(.secondary)
+                                    Text(r.other.title.isEmpty ? r.other.arxivID : r.other.title)
+                                        .font(.system(size: 11))
+                                        .lineLimit(2)
+                                        .multilineTextAlignment(.leading)
+                                }
+                                .frame(width: 190, alignment: .leading)
+                                .padding(8)
+                                .background(RoundedRectangle(cornerRadius: 6).fill(.quinary))
+                            }
+                            .buttonStyle(.plain)
                         }
                     }
-                    .buttonStyle(.plain)
                 }
             }
         }
-        .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 8).fill(.quinary))
     }
 }
 
@@ -223,7 +222,7 @@ private struct AddPaperSheet: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            Text("A PDF is what gives you citation edges — the free APIs return no references for recent preprints.")
+            Text("A PDF is what gives you citation edges — the free APIs return no references for recent preprints. It also opens for reading straight away.")
                 .font(.system(size: 9)).foregroundStyle(.tertiary)
                 .fixedSize(horizontal: false, vertical: true)
 
@@ -239,7 +238,7 @@ private struct AddPaperSheet: View {
             }
         }
         .padding(18)
-        .frame(width: 430)
+        .frame(width: 440)
     }
 
     private func pick() {

@@ -21,9 +21,23 @@ enum SelfTest {
         p.verdict = .solid
         p.tags = ["cot", "monitoring"]
         p.refs = ["2401.05566", "2312.06942"]
-        p.claim = "Monitorability can be measured without\nassuming faithfulness."
-        p.confusions = "Why the proxy correlates at all."
-        p.wrongIf = "If CoT were purely post-hoc."
+        p.pdfPath = "/tmp/example.pdf"
+        // Deliberately exercises the characters that break naive round-trips:
+        // math delimiters, backslashes, underscores and a blank line.
+        p.body = """
+        ## Claim, in my words
+
+        Monitorability is measurable without assuming faithfulness, since
+        $p(\\text{catch}) \\ge 1 - \\epsilon_{\\text{miss}}$ holds regardless.
+
+        $$
+        \\mathcal{L} = \\sum_{i=1}^{n} w_i \\log q_i
+        $$
+
+        ## What I didn't understand
+
+        Why the proxy correlates at all.
+        """
 
         guard let back = Paper(markdown: p.markdown) else {
             print("FAIL  markdown round-trip — did not parse at all"); exit(1)
@@ -35,9 +49,18 @@ enum SelfTest {
         check("round-trip: lists",
               back.authors == p.authors && back.tags == p.tags && back.refs == p.refs,
               "\(back.authors.count) authors, \(back.refs.count) refs")
-        check("round-trip: prose survives",
-              back.claim == p.claim && back.confusions == p.confusions && back.wrongIf == p.wrongIf,
-              "multi-line body preserved")
+        check("round-trip: body byte-identical", back.body == p.body,
+              "LaTeX, backslashes and blank lines all survive")
+        check("round-trip: sections still parse",
+              back.confusions == "Why the proxy correlates at all.",
+              "headings still locate their text")
+        check("round-trip: pdf path", back.pdfPath == p.pdfPath)
+        check("template is not mistaken for a note",
+              !Paper(arxivID: "1234.5678").isSubstantive,
+              "an untouched template counts as unread")
+        var written = Paper(arxivID: "1234.5678")
+        written.body = Paper.template + "\nActually wrote something."
+        check("prose counts as a note", written.isSubstantive)
         check("round-trip: read date", back.readOn.map {
             abs($0.timeIntervalSince(p.readOn!)) < 86400 } ?? false)
 
@@ -49,16 +72,63 @@ enum SelfTest {
         check("id from bare filename",
               PDFRefs.idFromFilename("2412.04984v2.pdf") == "2412.04984")
 
+        // --- the graph, on known inputs. Deterministic, so a failure here is a bug
+        //     in the scoring rather than a property of whatever is in Downloads.
+        func made(_ id: String, _ title: String, _ refs: [String]) -> Paper {
+            var p = Paper(arxivID: id); p.title = title; p.refs = refs; return p
+        }
+        let a = made("1111.11111", "Sparse autoencoders for feature discovery",
+                     ["2222.22222", "3333.33333", "4444.44444"])
+        let b = made("2222.22222", "Probing latent directions in transformers",
+                     ["3333.33333", "4444.44444", "5555.55555"])
+        let c = made("9999.99999", "Photonic lattice fabrication", ["8888.88888"])
+        let synthetic = [a, b, c]
+
+        let fromA = Relations.related(to: a, in: synthetic)
+        check("A cites B is detected",
+              fromA.first { $0.other.arxivID == b.arxivID }?.kind == .citedBy,
+              "direct citation beats weaker signals")
+        let fromB = Relations.related(to: b, in: synthetic)
+        check("the reverse edge appears on B",
+              fromB.first { $0.other.arxivID == a.arxivID }?.kind == .cites)
+        check("unrelated paper gets no edge",
+              Relations.related(to: c, in: synthetic).isEmpty,
+              "different topic, no shared refs")
+
+        // Coupling without a direct citation.
+        let d = made("7777.77777", "Curvature estimates on Riemannian manifolds",
+                     ["1010.10101", "2020.20202", "3030.30303"])
+        let e = made("6666.66666", "Discrete Ricci flow on graphs",
+                     ["1010.10101", "2020.20202", "3030.30303"])
+        let coupled = Relations.related(to: d, in: [d, e]).first
+        check("shared references make an edge",
+              coupled?.kind == .coupling && coupled?.shared == 3,
+              "3 shared refs, neither cites the other")
+        check("edges are undirected and deduplicated",
+              Relations.edges(in: [a, b, c]).count == 1,
+              "A–B counted once, not twice")
+
         // --- the graph, on real papers
-        let dir = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Downloads/ai_safety_papers")
-        let pdfs = ((try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? [])
-            .filter { $0.pathExtension == "pdf" }
-            .sorted { $0.lastPathComponent < $1.lastPathComponent }
-            .prefix(30)
+        // Whichever of these has PDFs — directories get reorganised, and a test that
+        // silently skips is worse than one that looks somewhere else.
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let candidates = [
+            home.appendingPathComponent("Downloads/ai_safety_papers"),
+            home.appendingPathComponent("Downloads/papers_to_skim"),
+            home.appendingPathComponent("Downloads"),
+            home.appendingPathComponent("Papers")
+        ]
+        var found: [URL] = []
+        for dir in candidates {
+            let items = (try? FileManager.default.contentsOfDirectory(
+                at: dir, includingPropertiesForKeys: nil)) ?? []
+            let pdfs = items.filter { $0.pathExtension.lowercased() == "pdf" }
+            if pdfs.count >= 4 { found = pdfs; break }
+        }
+        let pdfs = found.sorted { $0.lastPathComponent < $1.lastPathComponent }.prefix(30)
 
         if pdfs.isEmpty {
-            print("SKIP  citation graph — no PDFs at \(dir.path)")
+            print("SKIP  citation graph — no PDF corpus found in \(candidates.map(\.lastPathComponent))")
         } else {
             var corpus: [Paper] = []
             for url in pdfs {
@@ -70,26 +140,30 @@ enum SelfTest {
                 corpus.append(paper)
             }
             let withRefs = corpus.filter { !$0.refs.isEmpty }.count
+            // This *is* a capability assertion: extraction working at all is the
+            // thing the whole graph depends on.
             check("references extracted", withRefs == corpus.count,
                   "\(withRefs)/\(corpus.count) papers yielded references")
 
+            // Density is deliberately NOT asserted. It depends on whether the corpus
+            // is topically coherent, which is a property of the reading pile, not of
+            // this code — an unrelated pile legitimately produces no edges.
             let edges = Relations.edges(in: corpus)
-            check("graph is non-empty", !edges.isEmpty, "\(edges.count) edges across \(corpus.count) papers")
-
-            // A star graph would mean the scoring collapsed to one hub.
             var degree: [String: Int] = [:]
             for (a, b, _) in edges { degree[a, default: 0] += 1; degree[b, default: 0] += 1 }
-            let connected = degree.count
-            check("graph is not a star", connected > corpus.count / 2,
-                  "\(connected)/\(corpus.count) papers have at least one edge")
-
-            // Direct citations are the strongest signal; confirm some exist.
             var direct = 0
             for paper in corpus {
                 for r in Relations.related(to: paper, in: corpus, limit: 20)
                 where r.kind == .cites || r.kind == .citedBy { direct += 1 }
             }
-            check("direct citations found", direct > 0, "\(direct) cite/cited-by relations")
+            print("""
+
+              corpus observed (not asserted — density reflects the pile, not the code):
+                papers      \(corpus.count)
+                edges       \(edges.count)
+                connected   \(degree.count)/\(corpus.count)
+                direct cites \(direct)
+            """)
 
             print("\n  sample edges:")
             for paper in corpus.prefix(3) {

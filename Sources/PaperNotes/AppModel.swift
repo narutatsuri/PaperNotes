@@ -106,6 +106,7 @@ final class AppModel {
         if let pdf {
             paper.refs = PDFRefs.references(in: pdf, excluding: id)
             paper.title = PDFRefs.guessTitle(in: pdf) ?? ""
+            paper.pdfPath = pdf.path
         }
         status = "Looking up \(id)…"
         if let meta = await Metadata.fetch(arxivID: id) {
@@ -123,5 +124,26 @@ final class AppModel {
         status = paper.refs.isEmpty
             ? "Added \(id) — no PDF, so no citation edges yet."
             : "Added \(id) · \(paper.refs.count) references extracted"
+
+        if pdf != nil { startReading(paper) }
+    }
+
+    /// Opens the PDF for reading and gets the two windows onto different screens.
+    func startReading(_ paper: Paper) {
+        guard !paper.pdfPath.isEmpty else { return }
+        Reading.openPDF(paper.pdfPath)
+        // Preview needs a moment to put a window on screen before we can tell
+        // which display to avoid.
+        Task {
+            try? await Task.sleep(for: .milliseconds(700))
+            Reading.placeNotesAwayFrom()
+            NSApp.activate(ignoringOtherApps: false)
+        }
+    }
+
+    /// Entry point for Finder — "Open With" and the Services menu both land here.
+    func ingest(fileURL: URL) {
+        guard fileURL.pathExtension.lowercased() == "pdf" else { return }
+        Task { await add(idOrURL: fileURL.lastPathComponent, pdf: fileURL) }
     }
 }

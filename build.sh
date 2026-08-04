@@ -19,6 +19,8 @@ rm -rf "$BUNDLE"
 mkdir -p "$BUNDLE/Contents/MacOS" "$BUNDLE/Contents/Resources"
 cp ".build/release/$EXEC" "$BUNDLE/Contents/MacOS/$EXEC"
 iconutil -c icns build/AppIcon.iconset -o "$BUNDLE/Contents/Resources/AppIcon.icns"
+# KaTeX + marked, bundled so the preview renders with no network.
+cp -R Resources/web "$BUNDLE/Contents/Resources/web"
 
 cat > "$BUNDLE/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -36,6 +38,33 @@ cat > "$BUNDLE/Contents/Info.plist" <<PLIST
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSPrincipalClass</key><string>NSApplication</string>
+
+  <!-- Finder right-click → Services → "Add to Paper Notes" -->
+  <key>NSServices</key>
+  <array>
+    <dict>
+      <key>NSMenuItem</key>
+      <dict><key>default</key><string>Add to Paper Notes</string></dict>
+      <key>NSMessage</key><string>addToPaperNotes</string>
+      <key>NSPortName</key><string>$EXEC</string>
+      <key>NSSendFileTypes</key>
+      <array><string>com.adobe.pdf</string></array>
+    </dict>
+  </array>
+
+  <!-- Finder right-click → Open With → Paper Notes.
+       Rank Alternate on purpose: Preview stays the default PDF handler, because
+       reading happens there. -->
+  <key>CFBundleDocumentTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleTypeName</key><string>PDF</string>
+      <key>CFBundleTypeRole</key><string>Viewer</string>
+      <key>LSHandlerRank</key><string>Alternate</string>
+      <key>LSItemContentTypes</key>
+      <array><string>com.adobe.pdf</string></array>
+    </dict>
+  </array>
 </dict>
 </plist>
 PLIST

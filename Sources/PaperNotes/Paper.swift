@@ -13,8 +13,12 @@ enum Verdict: String, CaseIterable, Codable {
     }
 }
 
-/// One paper, one markdown file. The file is the source of truth; this struct is
-/// just a view of it, so notes stay readable and greppable without the app.
+/// One paper, one markdown file. The file is the source of truth; this struct is a
+/// view of it, so notes stay readable and greppable without the app.
+///
+/// The note body is edited as raw markdown rather than as separate fields — the
+/// prompts survive as headings. That keeps LaTeX and markdown working anywhere in
+/// the note, and matches how you'd write in any other editor.
 struct Paper: Identifiable, Equatable {
     var arxivID: String              // "2510.23966" — also the identity for graph edges
     var title: String = ""
@@ -27,30 +31,72 @@ struct Paper: Identifiable, Equatable {
     /// arXiv ids extracted from this paper's bibliography. The graph is built from
     /// these, because the free APIs have no reference lists for recent preprints.
     var refs: [String] = []
-
-    // The prompts. Deliberately ones a summary cannot answer on your behalf.
-    var claim: String = ""           // the argument, in your own words
-    var evidence: String = ""        // what actually convinced you, or didn't
-    var wrongIf: String = ""         // what would have to be true for this to fail
-    var confusions: String = ""      // what you did not understand
-    var connections: String = ""     // free prose
+    /// Everything below the frontmatter, verbatim.
+    var body: String = Paper.template
+    /// Set when the note came from a PDF, so it can be reopened for reading.
+    var pdfPath: String = ""
 
     var id: String { arxivID }
 
+    /// Prompts chosen because a summary structurally cannot answer them for you.
+    static let template = """
+    ## Claim, in my words
+
+    <!-- The argument as you'd tell a colleague — not the abstract. -->
+
+    ## Evidence — what convinced me, or didn't
+
+    <!-- Which result carries the claim? Sample size, baselines, seeds. -->
+
+    ## This would be wrong if
+
+    <!-- The assumption the whole thing rests on. -->
+
+    ## What I didn't understand
+
+    <!-- The most useful field here. Confusion is where the next paper comes from. -->
+
+    ## Connections
+
+    """
+
     var slug: String {
         let base = title.isEmpty ? arxivID : title
-        let cleaned = base.lowercased()
+        let stripped = base.lowercased()
             .replacingOccurrences(of: #"[^a-z0-9 ]"#, with: "", options: .regularExpression)
-            .split(separator: " ").prefix(6).joined(separator: "-")
-        return cleaned.isEmpty ? arxivID : "\(arxivID)--\(cleaned)"
+        let words: [Substring] = stripped.split(separator: " ").prefix(6).map { $0 }
+        let joined = words.joined(separator: "-")
+        return joined.isEmpty ? arxivID : "\(arxivID)--\(joined)"
     }
 
     var filename: String { "\(slug).md" }
 
-    /// A note counts as written only if you said something in your own words.
+    /// A note counts as written only once there is prose that isn't scaffolding.
     var isSubstantive: Bool {
-        !claim.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        for raw in body.components(separatedBy: "\n") {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            if line.isEmpty || line.hasPrefix("#") || line.hasPrefix("<!--") { continue }
+            return true
+        }
+        return false
     }
+
+    /// Text under a heading, for search and for showing a preview in the list.
+    func section(_ headingPrefix: String) -> String {
+        let lines = body.components(separatedBy: "\n")
+        guard let start = lines.firstIndex(where: {
+            $0.hasPrefix("## ") && $0.dropFirst(3).hasPrefix(headingPrefix)
+        }) else { return "" }
+        var collected: [String] = []
+        for line in lines[(start + 1)...] {
+            if line.hasPrefix("## ") { break }
+            if line.trimmingCharacters(in: .whitespaces).hasPrefix("<!--") { continue }
+            collected.append(line)
+        }
+        return collected.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    var confusions: String { section("What I didn't understand") }
 }
 
 // MARK: - Markdown round-trip
@@ -74,18 +120,10 @@ extension Paper {
         if verdict != .unset { out += "verdict: \(verdict.rawValue)\n" }
         if !tags.isEmpty { out += "tags: \(tags.joined(separator: ", "))\n" }
         if !refs.isEmpty { out += "refs: \(refs.joined(separator: ", "))\n" }
+        if !pdfPath.isEmpty { out += "pdf: \(pdfPath)\n" }
         out += "---\n\n"
-        out += "# \(title.isEmpty ? arxivID : title)\n\n"
-        out += section("Claim, in my words", claim)
-        out += section("Evidence — what convinced me, or didn't", evidence)
-        out += section("This would be wrong if", wrongIf)
-        out += section("What I didn't understand", confusions)
-        out += section("Connections", connections)
+        out += body.hasSuffix("\n") ? body : body + "\n"
         return out
-    }
-
-    private func section(_ heading: String, _ body: String) -> String {
-        "## \(heading)\n\n\(body.trimmingCharacters(in: .whitespacesAndNewlines))\n\n"
     }
 
     private static func escape(_ s: String) -> String {
@@ -117,32 +155,14 @@ extension Paper {
         self.verdict = Verdict(rawValue: front["verdict"] ?? "") ?? .unset
         self.tags = Self.list(front["tags"], separator: ",")
         self.refs = Self.list(front["refs"], separator: ",")
-
-        let body = lines[(close + 1)...].joined(separator: "\n")
-        self.claim = Self.body(body, "Claim, in my words")
-        self.evidence = Self.body(body, "Evidence")
-        self.wrongIf = Self.body(body, "This would be wrong if")
-        self.confusions = Self.body(body, "What I didn't understand")
-        self.connections = Self.body(body, "Connections")
+        self.pdfPath = front["pdf"] ?? ""
+        self.body = lines[(close + 1)...].joined(separator: "\n")
+            .trimmingCharacters(in: .newlines)
     }
 
     private static func list(_ raw: String?, separator: Character) -> [String] {
         (raw ?? "").split(separator: separator)
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
-    }
-
-    /// Matches on heading prefix so headings can be reworded without orphaning text.
-    private static func body(_ text: String, _ headingPrefix: String) -> String {
-        let lines = text.components(separatedBy: "\n")
-        guard let start = lines.firstIndex(where: {
-            $0.hasPrefix("## ") && $0.dropFirst(3).hasPrefix(headingPrefix)
-        }) else { return "" }
-        var collected: [String] = []
-        for line in lines[(start + 1)...] {
-            if line.hasPrefix("## ") { break }
-            collected.append(line)
-        }
-        return collected.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }

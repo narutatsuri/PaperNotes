@@ -66,7 +66,38 @@ refs is not four times more meaningful than 10, it mostly means both bibliograph
 are long. Each pair of papers yields one relation — the strongest reason wins — so
 the panel reads as a list of papers, not a list of reasons.
 
+## The reading loop
+
+1. Download a PDF.
+2. In Finder, right-click → **Services → Add to Paper Notes** (or *Open With → Paper
+   Notes*, or drop it on the window). All three land in `AppModel.ingest`.
+3. The PDF opens in Preview, references are pulled from it, metadata from OpenAlex,
+   and the notes window moves to a display Preview isn't using.
+4. Write. The right pane renders as you type.
+
+`LSHandlerRank` is `Alternate` on purpose — Preview stays the default PDF handler,
+because reading happens there and this app only wants the file.
+
+With **three displays** attached, no automatic arrangement is right, so
+`placeNotesAwayFrom` only moves the window when it would otherwise share a screen
+with Preview. It finds Preview's screen through `CGWindowListCopyWindowInfo`, which
+needs no Accessibility permission. `⌃⌘D` moves the window on manually.
+
 ## The note
+
+Edited as **one markdown document** with the prompts as headings, not as separate
+fields. Five text boxes cannot host LaTeX or a live preview, and "just drop down
+notes" is not a form. The file format is unchanged either way — the headings are
+still parsed for the section text.
+
+Markdown and math render live in the right pane: **marked** for markdown, **KaTeX**
+for `$…$`, `$$…$$`, `\(…\)` and `\[…\]`. Both are bundled into the app (536 KB
+including fonts) rather than loaded from a CDN, so the preview works offline.
+
+One trap: math is extracted and stashed *before* markdown runs. Left to itself,
+marked mangles TeX — `a_b` becomes emphasis and `\\` disappears. The round-trip test
+covers exactly this, asserting a body containing `\epsilon_{\text{miss}}` and a
+display block survives byte-identically.
 
 Five prompts, chosen because a summary structurally cannot answer them for you:
 the claim **in your own words**, what evidence actually convinced you, what would
@@ -86,6 +117,8 @@ rubric, so the two systems share a vocabulary instead of inventing a second scal
 | `Relations.swift` | edge kinds, scoring, whole-library graph |
 | `Library.swift` | the git working tree, plus a thin git CLI wrapper |
 | `Metadata.swift` | OpenAlex lookup — metadata only, deliberately not references |
+| `MarkdownPreview.swift` | WKWebView preview; bundled KaTeX + marked |
+| `Reading.swift` | opens the PDF, keeps the two windows on different displays |
 | `SelfTest.swift` | `--selftest` |
 
 ## Git
@@ -114,7 +147,7 @@ citations.
 
 ## Not built yet
 
-- **The visual graph.** Relations surface as a ranked list beside the note. A
+- **The visual graph.** Relations surface as a ranked strip beneath the note. A
   force-directed view over the whole library is the obvious next step.
 - **Resurfacing.** The graph is the substrate for "you read this before, and it
   connects" — currently shown only at save time, not brought back later.
