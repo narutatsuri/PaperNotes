@@ -13,6 +13,12 @@ struct MarkdownPreview: NSViewRepresentable {
         view.navigationDelegate = context.coordinator
         view.setValue(false, forKey: "drawsBackground")   // let SwiftUI's surface show
         view.allowsMagnification = false
+        // Belt and braces alongside sizeThatFits: never push back against the size
+        // the layout wants to give.
+        view.setContentHuggingPriority(.defaultLow, for: .vertical)
+        view.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        view.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
+        view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         guard let html = Bundle.main.url(forResource: "render", withExtension: "html",
                                          subdirectory: "web")
@@ -28,6 +34,20 @@ struct MarkdownPreview: NSViewRepresentable {
     func updateNSView(_ view: WKWebView, context: Context) {
         context.coordinator.pending = markdown
         context.coordinator.flush(into: view)
+    }
+
+    /// Accept whatever size the layout offers instead of reporting the rendered
+    /// document's height.
+    ///
+    /// Without this, WKWebView answers with its full content height — measured at
+    /// 1583pt inside an 858pt window. The enclosing HStack adopted that, so the
+    /// editor and preview were both ~1570pt tall and centred, putting roughly 350pt
+    /// off the top of the window and 350pt off the bottom. Enlarging the window
+    /// revealed more of it, which is exactly how the bug presented.
+    func sizeThatFits(_ proposal: ProposedViewSize,
+                      nsView: WKWebView,
+                      context: Context) -> CGSize? {
+        CGSize(width: proposal.width ?? 320, height: proposal.height ?? 320)
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }

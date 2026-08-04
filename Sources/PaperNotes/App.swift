@@ -7,6 +7,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // right-click → Services menu in Finder.
         NSApp.servicesProvider = ServiceProvider()
         NSUpdateDynamicServices()
+        if ProcessInfo.processInfo.environment["PN_DUMP"] == "1" { Diagnose.scheduleDump() }
     }
 
     /// Finder's "Open With → Paper Notes", and files opened via `open -a`.

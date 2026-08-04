@@ -1,0 +1,72 @@
+import AppKit
+
+/// `PN_DUMP=1` — after the window exists, print where things actually ended up.
+///
+/// ImageRenderer cannot draw NavigationSplitView, so a layout fault in the wrapper is
+/// invisible offscreen. This reads the live view tree instead: if a subview's frame
+/// sits above the content view's bounds, that is content pushed off the top, measured
+/// rather than guessed at.
+enum Diagnose {
+    static func scheduleDump() {
+        // Select a paper first, or the detail pane shows the placeholder and the
+        // editor never exists to be measured.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+            MainActor.assumeIsolated {
+                let model = AppModel.shared
+                if let first = model.papers.first { model.select(first.arxivID) }
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
+            guard let window = NSApp.windows.first(where: { $0.isVisible && $0.canBecomeMain }),
+                  let content = window.contentView else {
+                print("no window"); exit(1)
+            }
+            print("window frame:      \(fmt(window.frame))")
+            print("contentView bounds:\(fmt(content.bounds))")
+            print("contentLayoutRect: \(fmt(window.contentLayoutRect))")
+            print("")
+            walk(content, depth: 0, containerHeight: content.bounds.height)
+            exit(0)
+        }
+    }
+
+    private static func fmt(_ r: CGRect) -> String {
+        String(format: " x=%.0f y=%.0f w=%.0f h=%.0f", r.origin.x, r.origin.y, r.width, r.height)
+    }
+
+    private static func walk(_ view: NSView, depth: Int, containerHeight: CGFloat) {
+        guard depth < 20 else { return }
+        for sub in view.subviews {
+            let f = sub.frame
+            let name = String(describing: type(of: sub))
+            // Only the containers that carry actual content — scroll views, hosting
+            // views, and the list — say anything about where the top edge landed.
+            let interesting = name.contains("TextView") || name.contains("WKWebView")
+                || name.contains("CoreHostingView")
+            if let scroll = sub as? NSScrollView, f.height > 40 {
+                // A scroll view's *own* frame is what is visible; its document view
+                // being taller is just scrolling, not a layout fault. Measuring the
+                // document view is what sent me chasing a phantom.
+                // frame is in the superview's space; convert *that*. Converting
+                // bounds from inside a scrolled hierarchy yields document space,
+                // which produced a 1817pt height in a 910pt window.
+                let inWindow = scroll.frame
+                let parentH = scroll.superview?.bounds.height ?? 0
+                let top = inWindow.origin.y + inWindow.height
+                let underTitlebar = top > parentH + 1
+                print(String(repeating: "  ", count: depth)
+                      + "\(name.prefix(34))\(fmt(inWindow))"
+                      + " inset.top=\(Int(scroll.contentInsets.top)) parentH=\(Int(scroll.superview?.bounds.height ?? 0))"
+                      + (underTitlebar ? "   <-- TOP UNDER TITLEBAR" : ""))
+            }
+            if interesting, f.width > 40, f.height > 40 {
+                // Converted into the window so the numbers are comparable to
+                // contentLayoutRect rather than to whatever parent they sit in.
+                let inWindow = sub.frame
+                print(String(repeating: "  ", count: depth)
+                      + "\(name.prefix(46))\(fmt(inWindow))")
+            }
+            walk(sub, depth: depth + 1, containerHeight: sub.bounds.height)
+        }
+    }
+}

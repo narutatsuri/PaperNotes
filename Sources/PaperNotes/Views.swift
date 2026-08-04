@@ -20,6 +20,7 @@ struct SplitPane<Left: View, Right: View>: View {
             left
                 .frame(width: leftWidth)
                 .frame(maxHeight: .infinity)
+                .clipped()
             Divider()
                 .overlay(
                     Rectangle().fill(Color.clear)
@@ -49,19 +50,39 @@ struct ContentView: View {
     @State private var editorWidth: CGFloat = 520
 
     var body: some View {
+        // The status bar is a sibling in a VStack, not a safeAreaInset on the split
+        // view. Applying safeAreaInset to a NavigationSplitView overrides the
+        // automatic title-bar safe area that both panes inherit, which ran the
+        // sidebar list and the editor 44pt up underneath the title bar — measured,
+        // not guessed: ListCoreScrollView reached y=902 against a content rect of 858.
+        VStack(spacing: 0) {
+            splitView
+            Divider()
+            statusBar
+        }
+        .frame(minWidth: 980, minHeight: 600)
+        .sheet(isPresented: $model.showingAdd) { AddPaperSheet(model: model) }
+        .onDrop(of: [.fileURL], isTargeted: nil) { providers in
+            for p in providers {
+                _ = p.loadObject(ofClass: URL.self) { url, _ in
+                    guard let url else { return }
+                    Task { @MainActor in model.ingest(fileURL: url) }
+                }
+            }
+            return true
+        }
+        .task { model.bootstrap() }
+    }
+
+    private var splitView: some View {
         NavigationSplitView {
             sidebar
         } detail: {
             if model.draft != nil { editor } else { placeholder }
         }
-        // A single-line title, and no subtitle. A subtitle makes the macOS title bar
-        // two lines tall, and the detail pane's safe area did not follow — which is
-        // what pushed the editor up off the top of the window.
-        //
-        // toolbarBackground(.visible) forces the toolbar to be an opaque band, so
-        // content cannot slide underneath it even if a safe area is miscomputed.
+        // Single-line title, no subtitle: a subtitle makes the macOS title bar two
+        // lines tall without the panes' safe area following.
         .navigationTitle("Paper Notes")
-        .toolbarBackground(.visible, for: .windowToolbar)
         .toolbar {
             ToolbarItem(placement: .navigation) {
                 Button { model.showingAdd = true } label: { Label("Add paper", systemImage: "plus") }
@@ -78,20 +99,6 @@ struct ContentView: View {
                 }
             }
         }
-        .sheet(isPresented: $model.showingAdd) { AddPaperSheet(model: model) }
-        .safeAreaInset(edge: .bottom) { statusBar }
-        .frame(minWidth: 980, minHeight: 600)
-        // Dropping a PDF straight onto the window is the same path as Finder's menu.
-        .onDrop(of: [.fileURL], isTargeted: nil) { providers in
-            for p in providers {
-                _ = p.loadObject(ofClass: URL.self) { url, _ in
-                    guard let url else { return }
-                    Task { @MainActor in model.ingest(fileURL: url) }
-                }
-            }
-            return true
-        }
-        .task { model.bootstrap() }
     }
 
     private var sidebar: some View {
@@ -175,9 +182,18 @@ struct EditorPane: View {
                 } right: {
                     MarkdownPreview(markdown: draft.body)
                 }
-                // A floor, so the editor can never be squeezed to nothing by the
-                // header and related strip competing for a short window.
-                .frame(maxWidth: .infinity, minHeight: 180, maxHeight: .infinity)
+                // layoutPriority(1) makes this the one flexible child: it absorbs
+                // whatever the header and related strip leave, and — crucially — is
+                // forced to *accept* that height rather than inflating the VStack
+                // with an ideal size of its own. Without it a greedy child (a web
+                // view reporting its full document height, a text view sized to its
+                // content) makes the stack taller than the window, and the overflow
+                // goes off the top.
+                //
+                // No minHeight here: a floor is exactly what lets it exceed the
+                // window in the first place.
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .layoutPriority(1)
                 Divider()
                 RelatedPanel(model: model).padding(14)
             }

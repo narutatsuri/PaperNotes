@@ -22,6 +22,22 @@ enum Snapshot {
         // The editor pane, not ContentView: NavigationSplitView rasterises as a
         // prohibition glyph under ImageRenderer, and the layout under test is in here.
         let width0 = Binding.constant(CGFloat(width * 0.45))
+
+        // height <= 0 measures instead of clamping: constrain only the width and see
+        // what height the layout *demands*. A demand far above the window is exactly
+        // what pushes content out of view, and clamping the frame hides it.
+        if height <= 0 {
+            let probe = EditorPane(model: model, leftWidth: width0).frame(width: width)
+            let sizer = ImageRenderer(content: probe)
+            sizer.scale = 1
+            let demanded = sizer.nsImage?.size ?? .zero
+            print(String(format: "intrinsic height at width %.0f: %.0f pt", width, demanded.height))
+            if demanded.height > 1200 {
+                print("  ^ far taller than any window — this is the overflow")
+            }
+            exit(0)
+        }
+
         let view = EditorPane(model: model, leftWidth: width0)
             .frame(width: width, height: height)
             .background(Color(nsColor: .windowBackgroundColor))
