@@ -106,7 +106,7 @@ final class AppModel {
         if let pdf {
             paper.refs = PDFRefs.references(in: pdf, excluding: id)
             paper.title = PDFRefs.guessTitle(in: pdf) ?? ""
-            paper.pdfPath = pdf.path
+            paper.pdfPath = Library.adopt(pdf, for: id) ?? pdf.path
         }
         status = "Looking up \(id)…"
         if let meta = await Metadata.fetch(arxivID: id) {

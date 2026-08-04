@@ -42,6 +42,36 @@ enum Importer {
         exit(0)
     }
 
+    /// `--adopt-pdfs` — copy every referenced PDF into the app's own store and
+    /// rewrite the paths, so the originals can be deleted safely.
+    static func adoptPDFs() -> Never {
+        MainActor.assumeIsolated { Library.shared.bootstrap() }
+        let papers = MainActor.assumeIsolated { Library.shared.papers }
+        var adopted = 0, already = 0, failed: [String] = []
+        for var paper in papers {
+            guard !paper.pdfPath.isEmpty else { continue }
+            let source = URL(fileURLWithPath: paper.pdfPath)
+            if source.deletingLastPathComponent().standardizedFileURL
+                == Library.pdfStore.standardizedFileURL { already += 1; continue }
+            guard let newPath = Library.adopt(source, for: paper.arxivID) else {
+                failed.append("\(paper.arxivID)  \(source.lastPathComponent)")
+                continue
+            }
+            paper.pdfPath = newPath
+            MainActor.assumeIsolated { Library.shared.save(paper) }
+            adopted += 1
+        }
+        print("adopted \(adopted), already in store \(already), failed \(failed.count)")
+        for f in failed { print("  FAILED  \(f)") }
+        if failed.isEmpty {
+            print("\nEvery PDF is now in \(Library.pdfStore.path).")
+            print("The originals are no longer referenced and can be deleted.")
+        } else {
+            print("\nDo NOT delete the originals — the failures above are still only there.")
+        }
+        exit(failed.isEmpty ? 0 : 1)
+    }
+
     static func run(_ arguments: [String]) -> Never {
         var pdfs: [URL] = []
         for path in arguments {
@@ -88,7 +118,7 @@ enum Importer {
             var paper = Paper(arxivID: id)
             paper.refs = PDFRefs.references(in: url, excluding: id)
             paper.title = PDFRefs.guessTitle(in: url) ?? ""
-            paper.pdfPath = url.path
+            paper.pdfPath = Library.adopt(url, for: id) ?? url.path
             paper.readOn = Date()
             // The containing folder is a topic label you already curated by hand;
             // keeping it costs nothing and it is better than any tag I could infer.

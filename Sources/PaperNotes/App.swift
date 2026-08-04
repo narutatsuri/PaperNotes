@@ -54,6 +54,7 @@ struct PaperNotesApp: App {
         let args = CommandLine.arguments
         if args.contains("--selftest") { MainActor.assumeIsolated { SelfTest.run() } }
         if args.contains("--refresh") { Importer.refresh() }
+        if args.contains("--adopt-pdfs") { Importer.adoptPDFs() }
         if let i = args.firstIndex(of: "--import") {
             Importer.run(Array(args[(i + 1)...]))
         }

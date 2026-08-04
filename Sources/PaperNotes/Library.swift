@@ -1,4 +1,5 @@
 import Foundation
+import PDFKit
 
 /// The notes repository: plain markdown in a git working tree you own. The app is a
 /// lens over these files, never their owner — which is the point, given the two
@@ -12,6 +13,33 @@ final class Library {
     nonisolated static let root = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("paper-notes")
     nonisolated static var papersDir: URL { root.appendingPathComponent("papers") }
+    /// PDFs live beside the notes but are **git-ignored**. Two reasons: 269 MB of
+    /// binaries would wreck a notes repo, and pushing published papers to a repo —
+    /// this one is public — is a copyright problem the notes themselves are not.
+    nonisolated static var pdfStore: URL { root.appendingPathComponent("pdfs") }
+
+    /// Copies a PDF into the app's own store and returns its new path, so the note
+    /// no longer depends on wherever the file happened to be downloaded to.
+    /// Verifies the copy opens before reporting success — a truncated copy that
+    /// still lets you delete the original would be the worst possible outcome.
+    nonisolated static func adopt(_ source: URL, for id: String) -> String? {
+        let fm = FileManager.default
+        try? fm.createDirectory(at: pdfStore, withIntermediateDirectories: true)
+        let destination = pdfStore.appendingPathComponent("\(PDFRefs.normalise(id)).pdf")
+
+        if source.standardizedFileURL == destination.standardizedFileURL {
+            return destination.path                       // already adopted
+        }
+        guard fm.fileExists(atPath: source.path) else { return nil }
+        if fm.fileExists(atPath: destination.path) { try? fm.removeItem(at: destination) }
+        do { try fm.copyItem(at: source, to: destination) } catch { return nil }
+
+        guard let copied = PDFDocument(url: destination), copied.pageCount > 0 else {
+            try? fm.removeItem(at: destination)
+            return nil
+        }
+        return destination.path
+    }
     nonisolated static let remote = "https://github.com/narutatsuri/paper-notes.git"
 
     private(set) var papers: [Paper] = []
@@ -38,6 +66,10 @@ final class Library {
             Managed by the PaperNotes app (`~/Developer/PaperNotes`), but the files
             are the source of truth and outlive it.
             """.write(to: readme, atomically: true, encoding: .utf8)
+        }
+        let ignore = Self.root.appendingPathComponent(".gitignore")
+        if !fm.fileExists(atPath: ignore.path) {
+            try? "pdfs/\n.DS_Store\n".write(to: ignore, atomically: true, encoding: .utf8)
         }
         Git.ensureRepo(at: Self.root, remote: Self.remote)
         reload()
