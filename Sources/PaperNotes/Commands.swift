@@ -158,14 +158,32 @@ enum Commands {
         let library = MainActor.assumeIsolated { Library.shared.papers }
         guard !library.isEmpty else { print("Library is empty."); exit(1) }
 
-        var candidates = Recommender.candidates(from: library)
+        // Two sources. Following authors is the only one that can reach work newer
+        // than the library, since nothing in it cites a paper from last month.
+        let names = TrustedAuthors.names()
+        var found: [(name: String, papers: [TrustedAuthors.Paper])] = []
+        for name in names {
+            let done = DispatchSemaphore(value: 0)
+            var papers: [TrustedAuthors.Paper] = []
+            Task.detached { papers = await TrustedAuthors.recent(by: name); done.signal() }
+            _ = done.wait(timeout: .now() + 60)
+            print("  \(name): \(papers.count) recent papers on arXiv")
+            found.append((name, papers))
+        }
+        let fromAuthors = Recommender.authorCandidates(from: library, found: found)
+        let cited = Recommender.candidates(from: library)
+            .filter { c in !fromAuthors.contains { $0.arxivID == c.arxivID } }
+
         let starred = library.filter(\.starred).count
-        print("\(library.count) papers (\(starred) starred) · \(candidates.count) candidates cited by 3+ of them")
-        guard !candidates.isEmpty else {
+        print("\(library.count) papers (\(starred) starred) · \(fromAuthors.count) unread from "
+              + "\(names.count) trusted author(s) · \(cited.count) cited by 3+ of them")
+        guard !fromAuthors.isEmpty || !cited.isEmpty else {
             print("Nothing to recommend yet — import more papers first.")
             exit(0)
         }
-        candidates = Array(candidates.prefix(limit))
+        let authorShare = min(fromAuthors.count, max(1, limit / 3))
+        var candidates = Array(fromAuthors.prefix(authorShare))
+            + Array(cited.prefix(limit - authorShare))
 
         print("\nfetching metadata…")
         for i in candidates.indices {
@@ -175,9 +193,9 @@ enum Commands {
             Task.detached { meta = await Metadata.fetch(arxivID: id); done.signal() }
             _ = done.wait(timeout: .now() + 60)
             if let m = meta {
-                candidates[i].title = m.title
-                candidates[i].authors = m.authors
-                candidates[i].year = m.year
+                if candidates[i].title.isEmpty { candidates[i].title = m.title }
+                if candidates[i].authors.isEmpty { candidates[i].authors = m.authors }
+                candidates[i].year = candidates[i].year ?? m.year
                 candidates[i].citations = m.citations
             }
             Thread.sleep(forTimeInterval: 0.3)
@@ -224,7 +242,11 @@ enum Commands {
                     + (c.authors.count > 4 ? " et al." : "")
                     + (c.year.map { " · \($0)" } ?? "") + "\n"
             }
-            out += "- cited by **\(c.citedByYours.count)** of your papers"
+            if case .author(let who) = c.source {
+                out += "- suggested because you follow **\(who)**"
+            } else {
+                out += "- cited by **\(c.citedByYours.count)** of your papers"
+            }
             out += c.citations > 0 ? " · \(c.citations) citations overall\n" : "\n"
             if !c.reason.isEmpty { out += "- \(c.reason)\n" }
             out += "\n"

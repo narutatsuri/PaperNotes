@@ -12,11 +12,28 @@ import Foundation
 /// It also needs no API call to generate candidates — the references are already
 /// extracted.
 enum Recommender {
+    /// Where a suggestion came from. The two sources answer different questions —
+    /// "what does my library keep pointing at" and "what have the people I follow
+    /// published lately" — and the second reaches papers the first cannot see,
+    /// because nothing in the library is new enough to cite them yet.
+    enum Source: Equatable {
+        case cited
+        case author(String)
+
+        var label: String {
+            switch self {
+            case .cited: return "cited by your library"
+            case .author(let name): return name
+            }
+        }
+    }
+
     struct Candidate {
         let arxivID: String
         /// How many library papers cite it, weighted — starred papers count treble.
         var weight: Double
         var citedByYours: [String] = []
+        var source: Source = .cited
         var title: String = ""
         var authors: [String] = []
         var year: Int?
@@ -29,8 +46,42 @@ enum Recommender {
     /// Starred papers count for more, which is the whole point of the thumbs-up.
     static let starWeight = 3.0
 
+    /// Recent work by the people you follow, minus anything you already have or
+    /// have waved away. Newest first — the point of following someone is to hear
+    /// about what they did *this year*.
+    static func authorCandidates(from library: [Paper],
+                                 found: [(name: String, papers: [TrustedAuthors.Paper])],
+                                 since months: Int = 24) -> [Candidate] {
+        let known = Set(library.map { PDFRefs.normalise($0.arxivID) })
+        let skip = TrustedAuthors.dismissed()
+        let cutoff = Calendar.current.date(byAdding: .month, value: -months, to: Date())
+            ?? .distantPast
+
+        var seen = Set<String>()
+        var out: [Candidate] = []
+        for (name, papers) in found {
+            for paper in papers {
+                let id = PDFRefs.normalise(paper.arxivID)
+                guard !known.contains(id), !skip.contains(id), !seen.contains(id) else { continue }
+                guard (paper.published ?? .distantPast) >= cutoff else { continue }
+                seen.insert(id)
+                // Recency is the weight here, not citation count: a paper from this
+                // month has had no chance to be cited by anything.
+                let age = Date().timeIntervalSince(paper.published ?? .distantPast)
+                out.append(Candidate(arxivID: id,
+                                     weight: max(0, 24 - age / (30 * 86_400)),
+                                     source: .author(name),
+                                     title: paper.title,
+                                     authors: paper.authors,
+                                     year: paper.year))
+            }
+        }
+        return out.sorted { $0.weight > $1.weight }
+    }
+
     static func candidates(from library: [Paper], minimumCiting: Int = 3) -> [Candidate] {
         let known = Set(library.map { PDFRefs.normalise($0.arxivID) })
+        let dismissed = TrustedAuthors.dismissed()
         var weight: [String: Double] = [:]
         var sources: [String: [String]] = [:]
 
@@ -45,7 +96,7 @@ enum Recommender {
         }
 
         return weight
-            .filter { ($0.value >= Double(minimumCiting)) }
+            .filter { $0.value >= Double(minimumCiting) && !dismissed.contains($0.key) }
             .map { Candidate(arxivID: $0.key, weight: $0.value,
                              citedByYours: sources[$0.key] ?? []) }
             .sorted { $0.weight == $1.weight ? $0.arxivID < $1.arxivID : $0.weight > $1.weight }
@@ -73,7 +124,11 @@ enum Recommender {
         Title: \(c.title.isEmpty ? "(unknown)" : c.title)
         Authors: \(c.authors.prefix(4).joined(separator: ", "))
         Year: \(c.year.map(String.init) ?? "unknown")
-        Cited by \(c.citedByYours.count) papers already in your library.
+        \(c.source == .cited
+          ? "Cited by \(c.citedByYours.count) papers already in your library."
+          : "Suggested because you follow \(c.source.label). It is recent and nothing "
+            + "in your library cites it yet — that is expected for new work and is not "
+            + "evidence against it. Judge it on the idea.")
 
         Answer in exactly two lines, no preamble:
         VERDICT: one of ESSENTIAL, USEFUL, MARGINAL, SKIP

@@ -47,6 +47,7 @@ final class Library {
     private init() {}
 
     func bootstrap() {
+        defer { TrustedAuthors.bootstrap() }
         let fm = FileManager.default
         try? fm.createDirectory(at: Self.papersDir, withIntermediateDirectories: true)
 

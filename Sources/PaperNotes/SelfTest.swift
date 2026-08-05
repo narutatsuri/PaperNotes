@@ -358,6 +358,68 @@ enum SelfTest {
               byInterest.map(\.arxivID) == ["9000.00002", "9000.00003", "9000.00001"],
               "an absent grade is not a low one")
 
+        // --- trusted authors
+        // arXiv author search is a text query, so it returns near-misses. Matching
+        // loosely here would file a stranger's paper under someone you follow.
+        check("exact name matches",
+              TrustedAuthors.matches(name: "Owain Evans", in: ["Jan Betley", "Owain Evans"]))
+        check("case and accents fold",
+              TrustedAuthors.matches(name: "Owain Evans", in: ["OWAIN  EVANS"])
+                && TrustedAuthors.matches(name: "Clement Dumas", in: ["Clément Dumas"]))
+        check("initials match a full given name",
+              TrustedAuthors.matches(name: "Jacob Steinhardt", in: ["J. Steinhardt"]))
+        check("a different person with the same surname is rejected",
+              !TrustedAuthors.matches(name: "Owain Evans", in: ["Richard Evans"]),
+              "the whole reason matching is checked at all")
+        check("surname alone is not a match",
+              !TrustedAuthors.matches(name: "Owain Evans", in: ["Evans"]))
+        check("a middle name is not silently ignored",
+              !TrustedAuthors.matches(name: "Owain Evans", in: ["Owain Trevor Evans"]),
+              "three names is a different string, not a fuzzy version of two")
+        check("no authors, no match", !TrustedAuthors.matches(name: "Owain Evans", in: []))
+
+        let feed = """
+        <feed><entry>
+          <id>http://arxiv.org/abs/2604.25891v1</id>
+          <published>2026-04-30T17:00:00Z</published>
+          <title>Conditional misalignment: common interventions
+            can hide emergent misalignment</title>
+          <author><name>Jan Dubinski</name></author>
+          <author><name>Owain Evans</name></author>
+        </entry></feed>
+        """
+        let feedPapers = TrustedAuthors.parse(feed)
+        check("author feed parses one entry", feedPapers.count == 1)
+        check("id drops the version suffix", feedPapers.first?.arxivID == "2604.25891")
+        check("a title wrapped across lines is rejoined",
+              feedPapers.first?.title == "Conditional misalignment: common interventions can hide emergent misalignment")
+        check("every author is read, not just the first",
+              feedPapers.first?.authors == ["Jan Dubinski", "Owain Evans"],
+              "a trusted last author is the common case")
+        check("publication date parses", feedPapers.first?.year == 2026)
+
+        // Candidates must exclude what is already on the shelf.
+        var have = Paper(arxivID: "2604.25891"); have.title = "Already read"
+        let fresh = TrustedAuthors.Paper(arxivID: "2607.14345", title: "New one",
+                                         authors: ["Owain Evans"], year: 2026, published: Date())
+        let old = TrustedAuthors.Paper(arxivID: "1901.00001", title: "Ancient",
+                                       authors: ["Owain Evans"], year: 2019,
+                                       published: Date(timeIntervalSince1970: 0))
+        let authored = Recommender.authorCandidates(
+            from: [have],
+            found: [("Owain Evans", feedPapers.map {
+                TrustedAuthors.Paper(arxivID: $0.arxivID, title: $0.title,
+                                     authors: $0.authors, year: $0.year, published: Date())
+            } + [fresh, old])])
+        check("a paper already in the library is not suggested",
+              !authored.contains { $0.arxivID == "2604.25891" })
+        check("stale work is not presented as news",
+              !authored.contains { $0.arxivID == "1901.00001" }, "2019, past the window")
+        check("new work by a followed author is suggested",
+              authored.contains { $0.arxivID == "2607.14345" })
+        check("the suggestion says who it came from",
+              authored.first?.source == .author("Owain Evans"))
+
         // --- whole-library ranking
         let quota = Ranker.targetCounts(for: 69)
         check("band quotas account for every paper",

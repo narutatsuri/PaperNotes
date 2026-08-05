@@ -100,6 +100,13 @@ enum Snapshot {
     /// Real ids and real verdicts from a recommender run, so the widths in the
     /// snapshot are the widths you will actually see.
     static let sampleCandidates: [Recommender.Candidate] = [
+        // One from each source, so the snapshot shows both row shapes.
+        .init(arxivID: "2604.25891", weight: 22, citedByYours: [],
+              source: .author("Owain Evans"),
+              title: "Conditional misalignment: common interventions can hide emergent misalignment",
+              authors: ["Jan Dubiński", "Jan Betley", "Anna Sztyber-Betley", "Daniel Tan"],
+              year: 2026, citations: 0, verdict: "ESSENTIAL",
+              reason: "Directly extends the emergent-misalignment thread your library is built around, and nothing in it cites this yet."),
         .init(arxivID: "2501.12948", weight: 25, citedByYours: Array(repeating: "x", count: 25),
               title: "DeepSeek-R1: Incentivizing Reasoning Capability in LLMs via Reinforcement Learning",
               authors: ["DeepSeek-AI", "Daya Guo", "Dejian Yang", "Haowei Zhang"], year: 2025,

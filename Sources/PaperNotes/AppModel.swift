@@ -284,14 +284,32 @@ final class AppModel {
         recommendations = []
         let library = papers
         Task.detached {
-            var candidates = Array(Recommender.candidates(from: library).prefix(limit))
+            // Authors first: their work is the part that cannot be found any other
+            // way, so it gets its share of the list rather than the leftovers.
+            var found: [(name: String, papers: [TrustedAuthors.Paper])] = []
+            let names = TrustedAuthors.names()
+            for (i, name) in names.enumerated() {
+                await MainActor.run {
+                    self.recommendProgress = "Checking \(name) — \(i + 1) of \(names.count)…"
+                }
+                found.append((name, await TrustedAuthors.recent(by: name)))
+            }
+            let fromAuthors = Recommender.authorCandidates(from: library, found: found)
+            let authorShare = min(fromAuthors.count, max(1, limit / 3))
+            let cited = Recommender.candidates(from: library)
+                .filter { c in !fromAuthors.contains { $0.arxivID == c.arxivID } }
+
+            var candidates = Array(fromAuthors.prefix(authorShare))
+                + Array(cited.prefix(limit - authorShare))
             let total = candidates.count
             for i in candidates.indices {
                 await MainActor.run { self.recommendProgress = "Looking up \(i + 1) of \(total)…" }
+                // Author candidates already carry title and authors from the same
+                // arXiv API; only the citation count is missing.
                 if let m = await Metadata.fetch(arxivID: candidates[i].arxivID) {
-                    candidates[i].title = m.title
-                    candidates[i].authors = m.authors
-                    candidates[i].year = m.year
+                    if candidates[i].title.isEmpty { candidates[i].title = m.title }
+                    if candidates[i].authors.isEmpty { candidates[i].authors = m.authors }
+                    candidates[i].year = candidates[i].year ?? m.year
                     candidates[i].citations = m.citations
                 }
             }
@@ -351,6 +369,20 @@ final class AppModel {
     func addRecommendation(_ c: Recommender.Candidate) {
         Task { await add(idOrURL: c.arxivID, pdf: nil) }
         recommendations.removeAll { $0.arxivID == c.arxivID }
+    }
+
+    /// Records a no, so the same suggestion does not come back every time.
+    func dismissRecommendation(_ c: Recommender.Candidate) {
+        TrustedAuthors.dismiss(c.arxivID, title: c.title)
+        recommendations.removeAll { $0.arxivID == c.arxivID }
+        status = "Won't suggest \(c.title.isEmpty ? c.arxivID : String(c.title.prefix(40))) again"
+    }
+
+    /// Opens the list in whatever edits .txt — the file is the interface, so there
+    /// is no editor to build here.
+    func editTrustedAuthors() {
+        TrustedAuthors.bootstrap()
+        NSWorkspace.shared.open(TrustedAuthors.fileURL)
     }
 
     /// Entry point for Finder — "Open With" and the Services menu both land here.

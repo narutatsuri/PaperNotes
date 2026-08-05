@@ -116,6 +116,7 @@ struct PaperNotesApp: App {
                 Divider()
                 GraphCommand()
                 RecommendCommand()
+                Button("Edit Trusted Authors…") { model.editTrustedAuthors() }
                 Toggle("Appraise New Papers with Claude", isOn: Binding(
                     get: { Prefs.autoAppraise },
                     set: { Prefs.autoAppraise = $0 }))

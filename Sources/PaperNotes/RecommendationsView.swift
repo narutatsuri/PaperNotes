@@ -39,13 +39,16 @@ struct RecommendationsView: View {
         HStack(alignment: .firstTextBaseline) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Recommended reading").font(.system(size: 15, weight: .semibold))
-                Text("Papers your library cites repeatedly but that you have not read."
+                Text("New work by the people you follow, and papers your library keeps citing."
                      + (model.papers.contains(where: \.starred)
                         ? " Starred papers count treble."
                         : " Star papers to weight them treble."))
                     .font(.system(size: 10)).foregroundStyle(.secondary)
             }
             Spacer()
+            Button("Authors…") { model.editTrustedAuthors() }
+                .controlSize(.small)
+                .help("Edit the list of people whose new work you want to hear about")
             Button {
                 model.loadRecommendations()
             } label: { Label("Refresh", systemImage: "arrow.clockwise") }
@@ -133,7 +136,13 @@ struct RecommendationsView: View {
                              + (c.authors.count > 3 ? " et al." : "")).lineLimit(1)
                     }
                     if let y = c.year { Text(String(y)) }
-                    Text("cited by \(c.citedByYours.count) of yours").fontWeight(.medium)
+                    if case .author(let name) = c.source {
+                        Label(name, systemImage: "person.fill.checkmark")
+                            .fontWeight(.medium)
+                            .foregroundStyle(Color(hex: 0x2A78D6))
+                    } else {
+                        Text("cited by \(c.citedByYours.count) of yours").fontWeight(.medium)
+                    }
                     if c.citations > 0 { Text("· \(c.citations) citations") }
                 }
                 .font(.system(size: 10)).foregroundStyle(.secondary)
@@ -148,6 +157,10 @@ struct RecommendationsView: View {
                     .controlSize(.small)
                 Link("arXiv", destination: URL(string: "https://arxiv.org/abs/\(c.arxivID)")!)
                     .font(.system(size: 10))
+                Button("Not for me") { model.dismissRecommendation(c) }
+                    .buttonStyle(.link)
+                    .font(.system(size: 9))
+                    .help("Recorded in not-interested.txt so it stops coming back")
             }
         }
         .padding(.horizontal, 14).padding(.vertical, 10)
