@@ -3,7 +3,7 @@ import Foundation
 /// How the sidebar is ordered. Publication date by default — the question when
 /// looking at a reading list is usually "what is recent", not "what did I open last".
 enum SortOrder: String, CaseIterable, Identifiable {
-    case published, added, interest, citations, title, unread
+    case published, added, interest, queue, citations, title, unread
 
     var id: String { rawValue }
 
@@ -12,6 +12,7 @@ enum SortOrder: String, CaseIterable, Identifiable {
         case .published: return "Publication date"
         case .added: return "Recently added"
         case .interest: return "Most interesting"
+        case .queue: return "Reading queue"
         case .citations: return "Most cited"
         case .title: return "Title"
         case .unread: return "Unread first"
@@ -38,6 +39,19 @@ enum SortOrder: String, CaseIterable, Identifiable {
                 let l = interestRank(a), r = interestRank(b)
                 if l != r { return l < r }
                 return (a.year ?? 0, a.arxivID) > (b.year ?? 0, b.arxivID)
+            }
+        case .queue:
+            // Queued papers in queue order, then everything else by interest —
+            // the list stays usable when the queue is short or empty.
+            return papers.sorted { a, b in
+                switch (a.isQueued, b.isQueued) {
+                case (true, true): return a.queuePosition < b.queuePosition
+                case (true, false): return true
+                case (false, true): return false
+                case (false, false):
+                    let l = interestRank(a), r = interestRank(b)
+                    return l == r ? (a.year ?? 0) > (b.year ?? 0) : l < r
+                }
             }
         case .citations:
             return papers.sorted { $0.citations == $1.citations

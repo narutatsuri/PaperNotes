@@ -155,6 +155,9 @@ struct RecommendationsView: View {
             VStack(spacing: 5) {
                 Button("Add") { model.addRecommendation(c) }
                     .controlSize(.small)
+                Button("Read next") { model.addRecommendation(c, queue: true) }
+                    .controlSize(.small)
+                    .help("Adds it and puts it at the front of the reading queue")
                 Link("arXiv", destination: URL(string: "https://arxiv.org/abs/\(c.arxivID)")!)
                     .font(.system(size: 10))
                 Button("Not for me") { model.dismissRecommendation(c) }

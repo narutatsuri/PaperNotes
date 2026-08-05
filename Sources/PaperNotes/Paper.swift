@@ -41,6 +41,11 @@ struct Paper: Identifiable, Equatable {
     /// Position in the last whole-library ranking, 1 = most interesting. This is the
     /// signal that actually orders the shelf; the band is derived from it.
     var appraisalRank: Int = -1
+    /// Position in the reading queue, 1-based. -1 means not queued.
+    ///
+    /// An ordered position rather than a flag: "read these next" is a list, and
+    /// once there is more than one paper in it the order is the whole point.
+    var queuePosition: Int = -1
     var tags: [String] = []
     /// arXiv ids extracted from this paper's bibliography. The graph is built from
     /// these, because the free APIs have no reference lists for recent preprints.
@@ -57,6 +62,8 @@ struct Paper: Identifiable, Equatable {
     var starred: Bool = false
 
     var id: String { arxivID }
+
+    var isQueued: Bool { queuePosition > 0 }
 
     /// What the badge shows. Yours wins whenever you have one; otherwise Claude's
     /// stands in, which is the whole point — the shelf is labelled without you
@@ -197,6 +204,7 @@ extension Paper {
         if !pdfPath.isEmpty { out += "pdf: \(pdfPath)\n" }
         if citations > 0 { out += "cited: \(citations)\n" }
         if starred { out += "starred: true\n" }
+        if queuePosition > 0 { out += "queue: \(queuePosition)\n" }
         out += "---\n\n"
         out += body.hasSuffix("\n") ? body : body + "\n"
         return out
@@ -238,6 +246,7 @@ extension Paper {
         self.pdfPath = front["pdf"] ?? ""
         self.citations = front["cited"].flatMap(Int.init) ?? 0
         self.starred = (front["starred"] ?? "") == "true"
+        self.queuePosition = front["queue"].flatMap(Int.init) ?? -1
         self.body = lines[(close + 1)...].joined(separator: "\n")
             .trimmingCharacters(in: .newlines)
     }

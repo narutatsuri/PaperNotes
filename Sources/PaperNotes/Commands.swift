@@ -31,6 +31,50 @@ enum Commands {
         exit(failures == 0 ? 0 : 1)
     }
 
+    // MARK: - Queue
+
+    /// `--queue` lists what is up next; `--queue <id>…` puts them at the front,
+    /// `--queue --end <id>…` at the back, `--queue --clear` empties it.
+    static func queue(_ args: [String]) -> Never {
+        MainActor.assumeIsolated { Library.shared.bootstrap() }
+        let library = MainActor.assumeIsolated { Library.shared.papers }
+        let ids = args.filter { !$0.hasPrefix("--") }
+
+        if args.contains("--clear") {
+            let queued = ReadingQueue.ordered(library).map(\.arxivID)
+            let changed = ReadingQueue.removing(queued, from: library)
+            MainActor.assumeIsolated {
+                Library.shared.batch({ "queue: cleared \($0) papers" }) {
+                    for p in changed { Library.shared.save(p) }
+                }
+            }
+            print("cleared \(queued.count) from the queue")
+            exit(0)
+        }
+
+        if !ids.isEmpty {
+            let changed = ReadingQueue.adding(ids, to: library,
+                                              atFront: !args.contains("--end"))
+            guard !changed.isEmpty else { print("Nothing matched."); exit(1) }
+            MainActor.assumeIsolated {
+                Library.shared.batch({ "queue: \($0) papers" }) {
+                    for p in changed { Library.shared.save(p) }
+                }
+                Library.shared.reload()
+            }
+        }
+
+        let now = MainActor.assumeIsolated { ReadingQueue.ordered(Library.shared.papers) }
+        guard !now.isEmpty else { print("Nothing queued."); exit(0) }
+        print("up next:")
+        for p in now {
+            print(String(format: "  %2d  %-12s %@", p.queuePosition,
+                         (p.arxivID as NSString).utf8String!,
+                         String((p.title.isEmpty ? p.arxivID : p.title).prefix(58))))
+        }
+        exit(0)
+    }
+
     // MARK: - Appraise
 
     /// `--appraise [all|<id>…] [--force]` — grades papers on how interesting the

@@ -44,23 +44,28 @@ enum Snapshot {
             // Every paper, because the reported fault appears when the selection
             // changes. A height that varies between papers is the layout shifting
             // under the reader; a constant one means the pane is stable.
+            // The header, not the whole pane. The pane's intrinsic height varies
+            // with how much you have written, which is correct — the flexible
+            // middle child absorbs that. What must never vary is the chrome above
+            // it, because that is what shifts the editor under the cursor when you
+            // click a different paper.
             var heights: [Double] = []
             for paper in model.papers {
                 model.select(paper.arxivID)
-                let probe = EditorPane(model: model, leftWidth: width0).frame(width: width)
+                let probe = NoteHeader(model: model, paper: paper).frame(width: width - 32)
                 let sizer = ImageRenderer(content: probe)
                 sizer.scale = 1
                 let h = Double(sizer.nsImage?.size.height ?? 0)
                 heights.append(h)
-                print(String(format: "  %-12s %4.0f pt  %2d relation(s)  %@",
+                print(String(format: "  %-12s %4.0f pt header  %2d relation(s)  %@",
                              (paper.arxivID as NSString).utf8String!, h,
                              model.related.count, String(paper.title.prefix(38))))
             }
             let spread = (heights.max() ?? 0) - (heights.min() ?? 0)
             print(String(format: "\nspread across papers: %.0f pt", spread))
             print(spread < 1
-                  ? "stable — selection does not move the layout"
-                  : "UNSTABLE — the pane resizes when you click a different paper")
+                  ? "stable — selecting a different paper does not move the editor"
+                  : "UNSTABLE — the header resizes, which shifts everything below it")
             exit(0)
         }
 

@@ -358,6 +358,68 @@ enum SelfTest {
               byInterest.map(\.arxivID) == ["9000.00002", "9000.00003", "9000.00001"],
               "an absent grade is not a low one")
 
+        // --- reading queue
+        func lib(_ spec: [(String, Int)]) -> [Paper] {
+            spec.map { var p = Paper(arxivID: $0.0); p.queuePosition = $0.1; return p }
+        }
+        func positions(_ changed: [Paper], over base: [Paper]) -> [(String, Int)] {
+            var byID = Dictionary(uniqueKeysWithValues: base.map { ($0.arxivID, $0) })
+            for c in changed { byID[c.arxivID] = c }
+            return ReadingQueue.ordered(Array(byID.values))
+                .map { ($0.arxivID, $0.queuePosition) }
+        }
+
+        let empty = lib([("1000.00001", -1), ("1000.00002", -1), ("1000.00003", -1)])
+        let opened = ReadingQueue.adding(["1000.00002"], to: empty, atFront: true)
+        check("queuing into an empty queue starts at 1",
+              positions(opened, over: empty).map(\.1) == [1])
+
+        let three = lib([("1000.00001", 1), ("1000.00002", 2), ("1000.00003", 3)])
+        let jumped = ReadingQueue.adding(["1000.00003"], to: three, atFront: true)
+        check("read-next on an already-queued paper moves it, not duplicates it",
+              positions(jumped, over: three).map(\.0)
+                == ["1000.00003", "1000.00001", "1000.00002"],
+              "and the others shuffle down rather than sharing a position")
+        check("positions stay dense after a move",
+              positions(jumped, over: three).map(\.1) == [1, 2, 3])
+
+        let many = ReadingQueue.adding(["1000.00003", "1000.00001"], to: three, atFront: true)
+        check("queuing several keeps the order you gave them",
+              positions(many, over: three).map(\.0)
+                == ["1000.00003", "1000.00001", "1000.00002"])
+
+        let appended = ReadingQueue.adding(["1000.00001"], to: three, atFront: false)
+        check("adding to the end puts it last",
+              positions(appended, over: three).map(\.0)
+                == ["1000.00002", "1000.00003", "1000.00001"])
+
+        let pulled = ReadingQueue.removing(["1000.00001"], from: three)
+        check("removing closes the gap it left",
+              positions(pulled, over: three).map(\.1) == [1, 2],
+              "a queue numbered 1, 2, 4 sorts fine and still reports the wrong count")
+        check("removing drops it from the queue entirely",
+              !positions(pulled, over: three).contains { $0.0 == "1000.00001" })
+
+        check("an id that is not in the library is ignored",
+              ReadingQueue.adding(["9999.99999"], to: three, atFront: true).isEmpty)
+        check("the same id twice in one request queues once",
+              ReadingQueue.adding(["1000.00001", "1000.00001"], to: empty, atFront: true).count == 1)
+        check("queuing what is already first changes nothing",
+              ReadingQueue.adding(["1000.00001"], to: three, atFront: true).isEmpty,
+              "no write, so no commit")
+
+        let queueSorted = SortOrder.apply(.queue, to: lib([
+            ("1000.00001", -1), ("1000.00002", 2), ("1000.00003", 1)]))
+        check("the queue sort puts queued papers first, in order",
+              Array(queueSorted.prefix(2)).map(\.arxivID) == ["1000.00003", "1000.00002"])
+
+        var queued = Paper(arxivID: "2507.14805")
+        queued.queuePosition = 4
+        check("the queue position survives the file round-trip",
+              Paper(markdown: queued.markdown)?.queuePosition == 4)
+        check("an unqueued paper writes no queue field",
+              !Paper(arxivID: "1234.5678").markdown.contains("queue:"))
+
         // --- grade report parsing
         let reply = """
         ANSWERS:

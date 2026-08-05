@@ -61,6 +61,9 @@ struct PaperNotesApp: App {
         if args.contains("--rank") {
             Commands.rank([])
         }
+        if let i = args.firstIndex(of: "--queue") {
+            Commands.queue(Array(args[(i + 1)...]))
+        }
         if let i = args.firstIndex(of: "--appraise") {
             Commands.appraise(Array(args[(i + 1)...]))
         }

@@ -73,6 +73,35 @@ final class AppModel {
         status = "Removed \(paper.title.isEmpty ? paper.arxivID : String(paper.title.prefix(40)))"
     }
 
+    /// Puts papers at the front of the reading queue. Multiple at once keeps the
+    /// order you passed them in, so selecting three and choosing Read next reads
+    /// them in the order you picked.
+    func queue(_ ids: [String], atFront: Bool = true) {
+        let changed = ReadingQueue.adding(ids, to: Library.shared.papers, atFront: atFront)
+        guard !changed.isEmpty else { return }
+        Library.shared.batch({ "queue: \($0) papers" }) {
+            for p in changed { Library.shared.save(p) }
+        }
+        refresh()
+        let n = ids.count
+        status = atFront
+            ? "Next up: \(n) paper\(n == 1 ? "" : "s")"
+            : "Added \(n) paper\(n == 1 ? "" : "s") to the end of the queue"
+    }
+
+    func unqueue(_ ids: [String]) {
+        let changed = ReadingQueue.removing(ids, from: Library.shared.papers)
+        guard !changed.isEmpty else { return }
+        Library.shared.batch({ "queue: removed \($0) papers" }) {
+            for p in changed { Library.shared.save(p) }
+        }
+        refresh()
+        status = "Removed from the queue"
+    }
+
+    /// The queue, in reading order.
+    var upNext: [Paper] { ReadingQueue.ordered(papers) }
+
     func toggleStar(_ paper: Paper) {
         var p = paper
         p.starred.toggle()
@@ -391,8 +420,11 @@ final class AppModel {
 
     /// Adds a recommended paper by id. No PDF, so it arrives catalogued-only until
     /// you drop the file in.
-    func addRecommendation(_ c: Recommender.Candidate) {
-        Task { await add(idOrURL: c.arxivID, pdf: nil) }
+    func addRecommendation(_ c: Recommender.Candidate, queue wantsQueue: Bool = false) {
+        Task {
+            await add(idOrURL: c.arxivID, pdf: nil)
+            if wantsQueue { queue([c.arxivID]) }
+        }
         recommendations.removeAll { $0.arxivID == c.arxivID }
     }
 

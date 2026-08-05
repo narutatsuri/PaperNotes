@@ -82,6 +82,16 @@ struct GraphButton: View {
 struct ContentView: View {
     @Bindable var model: AppModel
     @State private var editorWidth: CGFloat = 520
+    /// The sidebar's selection. Multi-select so the queue action can take several
+    /// papers at once; the editor still follows whichever one is the anchor.
+    @State private var selection: Set<String> = []
+
+    /// The selection in the order the list shows it, so queuing three papers
+    /// reads them top-to-bottom rather than in Set order — which is arbitrary and
+    /// would look like the queue shuffled itself.
+    private func orderedSelection() -> [String] {
+        model.papers.map(\.arxivID).filter { selection.contains($0) }
+    }
 
     var body: some View {
         // The status bar is a sibling in a VStack, not a safeAreaInset on the split
@@ -122,6 +132,11 @@ struct ContentView: View {
             }
             return true
         }
+        .onChange(of: selection) { _, new in
+            // One row selected drives the editor; a wider selection leaves the
+            // editor where it was rather than flickering between papers.
+            if new.count == 1, let id = new.first { model.select(id) }
+        }
         .task { model.bootstrap() }
     }
 
@@ -153,7 +168,10 @@ struct ContentView: View {
     }
 
     private var sidebar: some View {
-        List(selection: Binding(get: { model.selectedID }, set: { if let v = $0 { model.select(v) } })) {
+        // Multi-select, because queuing is the one action you want to do to
+        // several papers at once. A single id still drives the editor; the wider
+        // selection only feeds the context menu.
+        List(selection: $selection) {
             Section {
                 Picker("Sort", selection: Binding(
                     get: { model.sort },
@@ -163,6 +181,28 @@ struct ContentView: View {
                 .pickerStyle(.menu)
                 .controlSize(.small)
                 .labelsHidden()
+            }
+            if !model.upNext.isEmpty {
+                Section("Up next · \(model.upNext.count)") {
+                    ForEach(model.upNext) { p in
+                        HStack(spacing: 7) {
+                            Text("\(p.queuePosition)")
+                                .font(.system(size: 9, weight: .bold).monospacedDigit())
+                                .foregroundStyle(.white)
+                                .frame(width: 15, height: 15)
+                                .background(Circle().fill(Color(hex: 0x2A78D6)))
+                            Text(p.title.isEmpty ? p.arxivID : p.title)
+                                .font(.system(size: 12)).lineLimit(1)
+                        }
+                        .tag(p.arxivID)
+                        .contextMenu {
+                            Button("Remove from queue") { model.unqueue([p.arxivID]) }
+                            if !p.pdfPath.isEmpty {
+                                Button("Open PDF") { model.startReading(p) }
+                            }
+                        }
+                    }
+                }
             }
             Section("Read · \(model.papers.filter(\.isSubstantive).count) of \(model.papers.count)") {
                 ForEach(model.papers) { p in
@@ -201,6 +241,21 @@ struct ContentView: View {
                     .padding(.vertical, 2)
                     .tag(p.arxivID)
                     .contextMenu {
+                        // Acts on the whole selection when this row is part of it,
+                        // so right-clicking one of five selected papers queues all
+                        // five rather than silently just the one under the cursor.
+                        let targets = selection.contains(p.arxivID)
+                            ? orderedSelection() : [p.arxivID]
+                        if p.isQueued {
+                            Button("Remove from queue") { model.unqueue(targets) }
+                        } else {
+                            Button(targets.count > 1
+                                   ? "Read these \(targets.count) next" : "Read next") {
+                                model.queue(targets)
+                            }
+                            Button("Add to end of queue") { model.queue(targets, atFront: false) }
+                        }
+                        Divider()
                         Button(p.starred ? "Remove star" : "Star this paper") {
                             model.toggleStar(p)
                         }
@@ -312,7 +367,7 @@ extension ContentView {
     }
 }
 
-private struct NoteHeader: View {
+struct NoteHeader: View {
     @Bindable var model: AppModel
     let paper: Paper
 
@@ -393,7 +448,7 @@ private struct NoteHeader: View {
     }
 }
 
-private extension NoteHeader {
+extension NoteHeader {
     /// Claude's read on whether the idea is worth your time — graded on how
     /// surprising and generative it is, not on how carefully it was executed.
     @ViewBuilder
