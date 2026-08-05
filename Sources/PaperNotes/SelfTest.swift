@@ -316,6 +316,16 @@ enum SelfTest {
         check("unparseable judge reply is flagged", junk.verdict == "UNRATED",
               "never silently presented as a real verdict")
 
+        // A real reply from a run where the judge could not verify the paper.
+        let hedged = Recommender.parseVerdict(
+            "VERDICT: ESSENTIAL (PROVISIONAL)\nWHY: cited by 19 of their papers.")
+        check("qualified verdict snaps back onto the scale",
+              hedged.verdict == "ESSENTIAL" && Recommender.ranking[hedged.verdict] == 0,
+              "otherwise it ranks below SKIP and shows up grey")
+        check("the qualifier survives in the reason",
+              hedged.reason.contains("PROVISIONAL"),
+              "the hedge is information, not noise")
+
         // --- sort orders
         func dated(_ id: String, _ year: Int?, cites: Int = 0, read: Bool = false) -> Paper {
             var q = Paper(arxivID: id); q.year = year; q.citations = cites

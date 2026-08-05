@@ -33,7 +33,32 @@ enum Metadata {
 
     // MARK: - arXiv (authoritative for identity)
 
+    /// arXiv answers a burst of back-to-back queries with non-200s. Fetching six
+    /// candidates in a tight loop left three of them with no title at all, while the
+    /// same six ids all resolved from the command line moments later — so the ids
+    /// were fine and the pace was not. Requests are spaced, and a failure is retried
+    /// once rather than costing the paper its identity.
+    private actor Pace {
+        static let shared = Pace()
+        private var next = Date.distantPast
+
+        func wait(_ gap: TimeInterval = 1.2) async {
+            let now = Date()
+            let start = max(now, next)
+            next = start.addingTimeInterval(gap)
+            let delay = start.timeIntervalSince(now)
+            if delay > 0 { try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000)) }
+        }
+    }
+
     private static func fetchArxiv(_ id: String) async -> Result? {
+        if let first = await requestArxiv(id) { return first }
+        await Pace.shared.wait(2.5)
+        return await requestArxiv(id)
+    }
+
+    private static func requestArxiv(_ id: String) async -> Result? {
+        await Pace.shared.wait()
         guard let url = URL(string: "https://export.arxiv.org/api/query?id_list=\(id)") else { return nil }
         var req = URLRequest(url: url)
         req.timeoutInterval = 25
@@ -44,7 +69,9 @@ enum Metadata {
 
         guard let rawTitle = between(entry, "<title>", "</title>") else { return nil }
         let title = rawTitle.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        guard !title.isEmpty else { return nil }
+        // arXiv reports a bad or throttled query as a 200 whose single entry is
+        // titled "Error" — accepting that would file the paper under that name.
+        guard !title.isEmpty, title != "Error" else { return nil }
 
         var authors: [String] = []
         var rest = Substring(entry)

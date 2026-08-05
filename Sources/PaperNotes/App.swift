@@ -58,6 +58,9 @@ struct PaperNotesApp: App {
         if let i = args.firstIndex(of: "--recommend") {
             Commands.recommend(Array(args[(i + 1)...]))
         }
+        if let i = args.firstIndex(of: "--meta") {
+            Commands.meta(Array(args[(i + 1)...]))
+        }
         if let i = args.firstIndex(of: "--grade") {
             Commands.grade(Array(args[(i + 1)...]))
         }
@@ -72,18 +75,25 @@ struct PaperNotesApp: App {
     var body: some Scene {
         // Window, not WindowGroup: a WindowGroup is a multi-window scene, so every
         // file opened from Finder spawned another copy of the app's window.
-        Window("Paper Notes", id: "main") {
+        Window("Paper Notes", id: WindowID.main) {
             ContentView(model: model)
         }
         .defaultSize(width: 1120, height: 700)
 
         // Its own window on purpose: with three displays, the graph earns a screen
         // of its own next to the PDF and the notes.
-        Window("Citation Graph", id: "graph") {
+        Window("Citation Graph", id: WindowID.graph) {
             GraphView(model: model)
                 .frame(minWidth: 520, minHeight: 420)
         }
         .defaultSize(width: 900, height: 680)
+
+        // Also its own window: choosing what to read next is a separate act from
+        // writing about what you just read, and it takes a minute to populate.
+        Window("What to Read Next", id: WindowID.recommend) {
+            RecommendationsView(model: model)
+        }
+        .defaultSize(width: 640, height: 560)
 
         .commands {
             CommandGroup(after: .newItem) {
@@ -99,6 +109,10 @@ struct PaperNotesApp: App {
                     .keyboardShortcut("d", modifiers: [.command, .control])
                 Divider()
                 GraphCommand()
+                RecommendCommand()
+                Button("Grade My Note") { model.gradeCurrentNote() }
+                    .keyboardShortcut("g", modifiers: [.command, .shift])
+                    .disabled(!(model.draft?.isSubstantive ?? false))
                 Divider()
                 Button("Push Now") { model.pushIfEnabled() }
                     .keyboardShortcut("p", modifiers: [.command, .shift])

@@ -16,7 +16,7 @@ struct GraphCommand: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        Button("Citation Graph") { openWindow(id: "graph") }
+        Button("Citation Graph") { openWindow(id: WindowID.graph) }
             .keyboardShortcut("g", modifiers: .command)
     }
 }

@@ -60,10 +60,18 @@ enum Snapshot {
             exit(0)
         }
 
-        let wantsGraph = arguments.contains("graph")
+        // `recommend` stands the list up on fabricated candidates. The real ones need
+        // a judge and several minutes; what a snapshot can check is whether a long
+        // title, a long reason and a badge lay out together, and that needs no judge.
+        if arguments.contains("recommend") {
+            model.recommendations = Snapshot.sampleCandidates
+        }
+
         let view = AnyView(
-            wantsGraph
+            arguments.contains("graph")
                 ? AnyView(GraphView(model: model).frame(width: width, height: height))
+                : arguments.contains("recommend")
+                ? AnyView(RecommendationsView(model: model, scrolls: false).frame(width: width, height: height))
                 : AnyView(EditorPane(model: model, leftWidth: width0).frame(width: width, height: height))
         )
         .background(Color(nsColor: .windowBackgroundColor))
@@ -84,4 +92,24 @@ enum Snapshot {
         }
         exit(0)
     }
+
+    /// Real ids and real verdicts from a recommender run, so the widths in the
+    /// snapshot are the widths you will actually see.
+    static let sampleCandidates: [Recommender.Candidate] = [
+        .init(arxivID: "2501.12948", weight: 25, citedByYours: Array(repeating: "x", count: 25),
+              title: "DeepSeek-R1: Incentivizing Reasoning Capability in LLMs via Reinforcement Learning",
+              authors: ["DeepSeek-AI", "Daya Guo", "Dejian Yang", "Haowei Zhang"], year: 2025,
+              citations: 0, verdict: "ESSENTIAL",
+              reason: "The foundational RLVR paper underlying 25 of their papers — none of which actually is it; their library studies R1-style reasoning without the primary source."),
+        .init(arxivID: "2505.09388", weight: 17, citedByYours: Array(repeating: "x", count: 17),
+              title: "Qwen3 Technical Report",
+              authors: ["An Yang", "Anfeng Li", "Baosong Yang", "Beichen Zhang"], year: 2025,
+              citations: 98, verdict: "USEFUL",
+              reason: "Base-model card for the workhorse backbone in most of their RL papers — worth skimming for training details, not novel science."),
+        .init(arxivID: "2407.21783", weight: 12, citedByYours: Array(repeating: "x", count: 12),
+              title: "The Llama 3 Herd of Models",
+              authors: ["Aaron Grattafiori", "Abhimanyu Dubey", "Abhinav Jauhri"], year: 2024,
+              citations: 0, verdict: "SKIP",
+              reason: "A model card they can consult when needed; reading it end to end buys nothing for this agenda.")
+    ]
 }

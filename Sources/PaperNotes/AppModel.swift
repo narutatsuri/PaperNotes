@@ -28,6 +28,14 @@ final class AppModel {
     var sort: SortOrder = .published
     var confirmDelete: Paper?
 
+    // Grading and recommending both call out to the claude CLI, which takes tens of
+    // seconds, so both are async with visible progress rather than a frozen window.
+    var gradeResult: String?
+    var isGrading = false
+    var recommendations: [Recommender.Candidate] = []
+    var isRecommending = false
+    var recommendProgress = ""
+
     private var pushTimer: Timer?
 
     private init() {}
@@ -157,6 +165,111 @@ final class AppModel {
             Reading.placeNotesAwayFrom()
             NSApp.activate(ignoringOtherApps: false)
         }
+    }
+
+    // MARK: - Judge-backed features
+
+    /// Grades the note in front of you. Judges the note, not the paper: whether you
+    /// understood it and what you missed.
+    func gradeCurrentNote() {
+        guard let paper = draft, paper.isSubstantive, !isGrading else {
+            if draft?.isSubstantive == false { status = "Write something first — there is nothing to grade." }
+            return
+        }
+        guard Judge.isAvailable else { status = "claude CLI not found."; return }
+        isGrading = true
+        gradeResult = nil
+        status = "Grading…"
+        Task.detached {
+            let text = Judge.gradeNote(paper)
+            await MainActor.run {
+                self.gradeResult = text ?? "The judge did not reply."
+                self.isGrading = false
+                self.status = text == nil ? "Grading failed." : "Graded \(paper.arxivID)"
+            }
+        }
+    }
+
+    /// Ranks the unread papers your library keeps citing, and looks up what they are.
+    ///
+    /// Deliberately does *not* judge. Ranking is free — the references are already
+    /// extracted — and the lookups take seconds, so this can run the moment the
+    /// window opens. Judging is twelve `claude` invocations and minutes of waiting;
+    /// spending that because a window was opened is not a decision the app gets to
+    /// make on its own.
+    func loadRecommendations(limit: Int = 12) {
+        guard !isRecommending else { return }
+        isRecommending = true
+        recommendations = []
+        let library = papers
+        Task.detached {
+            var candidates = Array(Recommender.candidates(from: library).prefix(limit))
+            let total = candidates.count
+            for i in candidates.indices {
+                await MainActor.run { self.recommendProgress = "Looking up \(i + 1) of \(total)…" }
+                if let m = await Metadata.fetch(arxivID: candidates[i].arxivID) {
+                    candidates[i].title = m.title
+                    candidates[i].authors = m.authors
+                    candidates[i].year = m.year
+                    candidates[i].citations = m.citations
+                }
+            }
+            let final = candidates
+            await MainActor.run {
+                self.recommendations = final
+                self.isRecommending = false
+                self.recommendProgress = ""
+                self.status = final.isEmpty
+                    ? "No candidates — no unread work is cited by three or more of your papers."
+                    : "\(final.count) candidates ranked by how often your library cites them"
+            }
+        }
+    }
+
+    /// Asks the judge whether each candidate is worth *this reader's* time, then
+    /// reorders by verdict. Explicit, because it costs minutes.
+    func judgeRecommendations() {
+        guard !isRecommending, !recommendations.isEmpty else { return }
+        guard Judge.isAvailable else { status = "claude CLI not found."; return }
+        isRecommending = true
+        let library = papers
+        var candidates = recommendations
+        let total = candidates.count
+        Task.detached {
+            for i in candidates.indices {
+                await MainActor.run { self.recommendProgress = "Judging \(i + 1) of \(total)…" }
+                let prompt = Recommender.judgePrompt(candidates[i], library: library)
+                if let reply = Judge.ask(prompt, timeout: 120) {
+                    let parsed = Recommender.parseVerdict(reply)
+                    candidates[i].verdict = parsed.verdict
+                    candidates[i].reason = parsed.reason
+                } else {
+                    candidates[i].verdict = "UNRATED"
+                }
+                // Publish as they land, so a slow pass is readable while it runs
+                // rather than a spinner that hides twelve minutes of work.
+                let sofar = candidates
+                await MainActor.run { self.recommendations = sofar }
+            }
+            candidates.sort {
+                let l = Recommender.ranking[$0.verdict] ?? 3, r = Recommender.ranking[$1.verdict] ?? 3
+                return l == r ? $0.weight > $1.weight : l < r
+            }
+            let final = candidates
+            await MainActor.run {
+                self.recommendations = final
+                self.isRecommending = false
+                self.recommendProgress = ""
+                self.status = "Judged \(final.count) candidates"
+            }
+        }
+    }
+
+    /// Adds a recommended paper by id. No PDF, so it arrives catalogued-only until
+    /// you drop the file in.
+    func addRecommendation(_ c: Recommender.Candidate) {
+        Task { await add(idOrURL: c.arxivID, pdf: nil) }
+        recommendations.removeAll { $0.arxivID == c.arxivID }
     }
 
     /// Entry point for Finder — "Open With" and the Services menu both land here.

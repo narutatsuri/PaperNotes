@@ -57,24 +57,29 @@ enum Recommender {
     static func judgePrompt(_ c: Candidate, library: [Paper]) -> String {
         let starred = library.filter(\.starred).prefix(12).map { "- \($0.title)" }
         let recent = library.filter { !$0.starred }.prefix(18).map { "- \($0.title)" }
+        // Second person throughout: the reply is shown to the reader verbatim, and
+        // a verdict written about them in the third person reads like a report card
+        // someone else filed.
         return """
-        You are advising an ML PhD student on whether to read a specific paper.
+        You are advising an ML PhD student — the reader — on whether to read a
+        specific paper. Address them as "you".
 
-        Their library already contains these papers:
+        Your library already contains these papers:
         \(recent.joined(separator: "\n"))
 
-        \(starred.isEmpty ? "" : "They have explicitly starred these as especially relevant:\n" + starred.joined(separator: "\n"))
+        \(starred.isEmpty ? "" : "You have explicitly starred these as especially relevant:\n" + starred.joined(separator: "\n"))
 
         Candidate paper: arXiv:\(c.arxivID)
         Title: \(c.title.isEmpty ? "(unknown)" : c.title)
         Authors: \(c.authors.prefix(4).joined(separator: ", "))
         Year: \(c.year.map(String.init) ?? "unknown")
-        Cited by \(c.citedByYours.count) papers already in their library.
+        Cited by \(c.citedByYours.count) papers already in your library.
 
         Answer in exactly two lines, no preamble:
         VERDICT: one of ESSENTIAL, USEFUL, MARGINAL, SKIP
-        WHY: one sentence, max 25 words, concrete about what it adds beyond
-        what they already have. If it is redundant with their library, say so.
+        WHY: one sentence, max 25 words, concrete about what it adds beyond what
+        you already have. If it is redundant with your library, say so. Do not
+        qualify the verdict label itself; put any caveat in this line.
         """
     }
 
@@ -87,6 +92,15 @@ enum Recommender {
             } else if t.uppercased().hasPrefix("WHY:") {
                 reason = String(t.dropFirst(4)).trimmingCharacters(in: .whitespaces)
             }
+        }
+        // Judges sometimes qualify the label — "ESSENTIAL (PROVISIONAL)" came back
+        // from a run where the judge could not verify the paper itself. Snap it back
+        // onto the scale so ranking and colour still work, and keep the qualifier
+        // where it belongs, in the reason.
+        if !verdict.isEmpty, ranking[verdict] == nil,
+           let known = ranking.keys.first(where: { verdict.hasPrefix($0) }) {
+            reason = reason.isEmpty ? verdict : "\(verdict) — \(reason)"
+            verdict = known
         }
         // A judge that ignores the format shouldn't silently produce a blank row.
         if verdict.isEmpty { verdict = "UNRATED" }

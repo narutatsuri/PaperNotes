@@ -21,7 +21,7 @@ enum Importer {
                 fetched = await Metadata.fetch(arxivID: id)
                 done.signal()
             }
-            _ = done.wait(timeout: .now() + 25)
+            _ = done.wait(timeout: .now() + 60)
             guard let m = fetched else {
                 print("  ? \(paper.arxivID) — lookup failed")
                 continue
@@ -111,7 +111,7 @@ enum Importer {
                 let waiter = DispatchSemaphore(value: 0)
                 var found: String?
                 Task.detached { found = await Metadata.arxivID(forTitle: guess); waiter.signal() }
-                _ = waiter.wait(timeout: .now() + 25)
+                _ = waiter.wait(timeout: .now() + 60)
                 resolved = found
                 if found != nil { print("  (resolved by title search)") }
             }
@@ -145,7 +145,7 @@ enum Importer {
                 fetched = await Metadata.fetch(arxivID: id)
                 done.signal()
             }
-            _ = done.wait(timeout: .now() + 25)
+            _ = done.wait(timeout: .now() + 60)
             if let m = fetched {
                 paper.title = m.title
                 paper.authors = m.authors

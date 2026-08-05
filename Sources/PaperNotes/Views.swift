@@ -45,19 +45,37 @@ struct SplitPane<Left: View, Right: View>: View {
     }
 }
 
-/// In the window's own status bar rather than the toolbar — the graph is the point
-/// of the app and a menu-only shortcut hid it completely.
-struct GraphButton: View {
+/// Window scene ids. `openWindow(id:)` with an id no scene declares fails silently
+/// at runtime, and nothing on this machine can drive the UI to catch that — so the
+/// two sides are made to share one symbol instead.
+enum WindowID {
+    static let main = "main"
+    static let graph = "graph"
+    static let recommend = "recommend"
+}
+
+struct OpenWindowButton: View {
+    let id: String
+    let title: String
+    let icon: String
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         Button {
-            openWindow(id: "graph")
+            openWindow(id: id)
             NSApp.activate(ignoringOtherApps: true)
         } label: {
-            Label("Graph", systemImage: "circle.hexagongrid")
+            Label(title, systemImage: icon)
         }
         .controlSize(.small)
+    }
+}
+
+/// In the window's own status bar rather than the toolbar — the graph is the point
+/// of the app and a menu-only shortcut hid it completely.
+struct GraphButton: View {
+    var body: some View {
+        OpenWindowButton(id: WindowID.graph, title: "Graph", icon: "circle.hexagongrid")
     }
 }
 
@@ -78,6 +96,10 @@ struct ContentView: View {
         }
         .frame(minWidth: 980, minHeight: 600)
         .sheet(isPresented: $model.showingAdd) { AddPaperSheet(model: model) }
+        .sheet(isPresented: Binding(get: { model.gradeResult != nil },
+                                    set: { if !$0 { model.gradeResult = nil } })) {
+            GradeSheet(model: model)
+        }
         .alert("Delete this paper?",
                isPresented: Binding(get: { model.confirmDelete != nil },
                                     set: { if !$0 { model.confirmDelete = nil } })) {
@@ -272,6 +294,7 @@ extension ContentView {
                 .toggleStyle(.checkbox)
                 .font(.system(size: 10))
             GraphButton()
+            OpenWindowButton(id: WindowID.recommend, title: "Next", icon: "sparkles")
             Button("Save") { model.save() }
                 .keyboardShortcut("s", modifiers: .command)
         }
@@ -309,16 +332,49 @@ private struct NoteHeader: View {
             // Its own row. Six segments have a wide intrinsic width, and sharing the
             // metadata line meant one of them got clipped — the authors at 620pt,
             // the picker itself at 700pt.
-            Picker("", selection: Binding(
-                get: { model.draft?.verdict ?? .unset },
-                set: { model.draft?.verdict = $0 })) {
-                ForEach(Verdict.allCases, id: \.self) { Text($0.label).tag($0) }
+            HStack(spacing: 10) {
+                Picker("", selection: Binding(
+                    get: { model.draft?.verdict ?? .unset },
+                    set: { model.draft?.verdict = $0 })) {
+                    ForEach(Verdict.allCases, id: \.self) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .controlSize(.small)
+                .labelsHidden()
+                .fixedSize()
+
+                // The star was reachable only by right-clicking the sidebar, which
+                // meant the recommender's one input was effectively hidden: 0 of 68
+                // papers were starred.
+                Button {
+                    model.toggleStar(paper)
+                } label: {
+                    Image(systemName: paper.starred ? "star.fill" : "star")
+                        .foregroundStyle(paper.starred ? Color(hex: 0xEDA100) : .secondary)
+                }
+                .buttonStyle(.borderless)
+                .help(paper.starred
+                      ? "Starred — counts treble when recommending"
+                      : "Star this paper to pull its references up the recommendations")
+
+                Spacer(minLength: 8)
+
+                if model.isGrading {
+                    ProgressView().controlSize(.small).scaleEffect(0.7)
+                }
+                Button("Grade my note") { model.gradeCurrentNote() }
+                    .controlSize(.small)
+                    .disabled(model.isGrading || !(model.draft?.isSubstantive ?? false))
+                    // Says *why* it is off. A greyed button with no explanation is
+                    // indistinguishable from a broken one.
+                    .help(model.draft?.isSubstantive == true
+                          ? "Reads the paper and tells you what your note missed or overstated"
+                          : "Write a note first — there is nothing to grade yet")
             }
-            .pickerStyle(.segmented)
-            .controlSize(.small)
-            .labelsHidden()
-            .fixedSize()
             .padding(.top, 2)
+            // The row keeps a fixed height whatever it contains, so selecting a
+            // different paper can never shift the panes below it.
+            .frame(height: 22)
         }
     }
 }

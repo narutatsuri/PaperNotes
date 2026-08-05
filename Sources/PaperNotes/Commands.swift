@@ -5,6 +5,32 @@ import Foundation
 /// be checked before anything touches the library.
 enum Commands {
 
+    // MARK: - Metadata
+
+    /// `--meta <id>…` resolves ids through exactly the path the app uses. Added
+    /// because three of six recommender lookups came back blank and there was no way
+    /// to tell a dead id from a throttled request without one.
+    static func meta(_ args: [String]) -> Never {
+        guard !args.isEmpty else { print("usage: --meta <arxiv-id> [...]"); exit(1) }
+        var failures = 0
+        for id in args {
+            let done = DispatchSemaphore(value: 0)
+            var result: Metadata.Result?
+            Task.detached { result = await Metadata.fetch(arxivID: id); done.signal() }
+            _ = done.wait(timeout: .now() + 60)
+            if let r = result {
+                print("✓ \(id)  \(r.title)")
+                print("    \(r.authors.prefix(3).joined(separator: ", "))"
+                      + "  ·  \(r.year.map(String.init) ?? "no year")"
+                      + "  ·  \(r.citations) citations")
+            } else {
+                print("✗ \(id)  no metadata")
+                failures += 1
+            }
+        }
+        exit(failures == 0 ? 0 : 1)
+    }
+
     // MARK: - Recommend
 
     static func recommend(_ args: [String]) -> Never {
@@ -28,7 +54,7 @@ enum Commands {
             var meta: Metadata.Result?
             let id = candidates[i].arxivID
             Task.detached { meta = await Metadata.fetch(arxivID: id); done.signal() }
-            _ = done.wait(timeout: .now() + 25)
+            _ = done.wait(timeout: .now() + 60)
             if let m = meta {
                 candidates[i].title = m.title
                 candidates[i].authors = m.authors
