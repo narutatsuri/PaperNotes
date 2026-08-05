@@ -114,6 +114,9 @@ enum Judge {
         the paper — or "nothing inaccurate" if there is none.
         ASK: one question they should be able to answer about this paper but
         probably cannot from these notes alone.\(noRepeat)
+        ANSWER: the answer to your ASK question, so they can check themselves
+        after trying. Give the real answer with the section, figure, or quote it
+        rests on — not a hint, and not a restatement of the question.
         """, timeout: 300)
     }
 

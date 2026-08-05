@@ -12,12 +12,16 @@ struct GradeReport: Equatable {
     var missed = ""
     var check = ""
     var ask = ""
+    /// The answer to `ask`. Shown collapsed: leaving you to work it out is the
+    /// point of the question, but leaving you stuck is not.
+    var askAnswer = ""
     /// Anything the judge said outside the expected labels. Kept rather than
     /// dropped — silently eating part of a reply is how a parser hides a
     /// regression in the prompt.
     var preamble = ""
 
-    static let labels = ["ANSWERS", "GRADE", "MISSED", "CHECK", "ASK"]
+    /// Longest first, so "ANSWERS:" is never matched as "ANSWER:" plus a stray S.
+    static let labels = ["ANSWERS", "MISSED", "ANSWER", "GRADE", "CHECK", "ASK"]
 
     static func parse(_ reply: String) -> GradeReport {
         var out = GradeReport()
@@ -50,6 +54,7 @@ struct GradeReport: Equatable {
         out.missed = joined("MISSED")
         out.check = joined("CHECK")
         out.ask = joined("ASK")
+        out.askAnswer = joined("ANSWER")
         out.preamble = loose.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
         return out
     }
@@ -57,7 +62,8 @@ struct GradeReport: Equatable {
     /// True when nothing matched — the reply is then shown verbatim rather than
     /// as a set of empty section headings.
     var isEmpty: Bool {
-        answers.isEmpty && grade.isEmpty && missed.isEmpty && check.isEmpty && ask.isEmpty
+        answers.isEmpty && grade.isEmpty && missed.isEmpty
+            && check.isEmpty && ask.isEmpty && askAnswer.isEmpty
     }
 
     /// The body, as one markdown document for the renderer. The grade itself is
@@ -69,7 +75,14 @@ struct GradeReport: Equatable {
         if !answers.isEmpty { out += "## Your questions\n\n\(answers)\n\n" }
         if !missed.isEmpty { out += "## What the paper argues that you didn't engage with\n\n\(missed)\n\n" }
         if !check.isEmpty { out += "## Check this claim\n\n\(check)\n\n" }
-        if !ask.isEmpty { out += "## Could you answer this?\n\n\(ask)\n" }
+        if !ask.isEmpty {
+            out += "## Could you answer this?\n\n\(ask)\n\n"
+            // Raw HTML, which marked passes through: the answer is one click
+            // away rather than sitting under the question spoiling it.
+            if !askAnswer.isEmpty {
+                out += "<details>\n<summary>Show the answer</summary>\n\n\(askAnswer)\n\n</details>\n"
+            }
+        }
         return out
     }
 }
@@ -82,7 +95,7 @@ struct GradeReport: Equatable {
 enum GradeCache {
     /// Bump when the prompt changes — every stored grade is then a miss, because
     /// a cached answer from an older rubric is worse than no cached answer.
-    static let promptVersion = "2026-08-05.answers"
+    static let promptVersion = "2026-08-05.answers+ask"
 
     static var directory: URL {
         FileManager.default.homeDirectoryForCurrentUser

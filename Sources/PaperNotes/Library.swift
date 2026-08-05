@@ -94,6 +94,28 @@ final class Library {
         return papers.first { PDFRefs.normalise($0.arxivID) == target }
     }
 
+    /// Set while a batch pass is running. Writes still land on disk immediately;
+    /// only the commit is deferred, so one `--rank` over 62 papers produces one
+    /// commit instead of 62. Without this the reading history — which is the
+    /// point of keeping notes in git — disappears under machine bookkeeping:
+    /// 346 of this repo's first 355 commits were single-line field writes.
+    private var batchDepth = 0
+    private var batchTouched = 0
+
+    /// Runs `body` with commits deferred, then makes one commit describing the
+    /// whole pass. Nested calls collapse into the outermost one.
+    func batch(_ message: (Int) -> String, _ body: () -> Void) {
+        batchDepth += 1
+        if batchDepth == 1 { batchTouched = 0 }
+        body()
+        batchDepth -= 1
+        guard batchDepth == 0 else { return }
+        let n = batchTouched
+        batchTouched = 0
+        guard n > 0 else { return }
+        Git.commit(at: Self.root, message: message(n))
+    }
+
     /// Writes the note, replacing any earlier file for the same paper whose title —
     /// and therefore filename — has since changed.
     @discardableResult
@@ -108,7 +130,11 @@ final class Library {
         }
         try? paper.markdown.write(to: target, atomically: true, encoding: .utf8)
         reload()
-        Git.commit(at: Self.root, message: commitMessage(for: paper))
+        if batchDepth > 0 {
+            batchTouched += 1
+        } else {
+            Git.commit(at: Self.root, message: commitMessage(for: paper))
+        }
         return target
     }
 

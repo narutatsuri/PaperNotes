@@ -226,11 +226,13 @@ final class AppModel {
                 }
                 let byID = Dictionary(uniqueKeysWithValues:
                     batch.map { (PDFRefs.normalise($0.arxivID), $0) })
-                for p in placed {
-                    guard var paper = byID[p.arxivID] else { continue }
-                    paper.appraisal = p.band
-                    paper.appraisalRank = p.rank
-                    Library.shared.save(paper)
+                Library.shared.batch({ "rank: \($0) papers by how interesting the idea is" }) {
+                    for p in placed {
+                        guard var paper = byID[p.arxivID] else { continue }
+                        paper.appraisal = p.band
+                        paper.appraisalRank = p.rank
+                        Library.shared.save(paper)
+                    }
                 }
                 self.refresh()
                 self.status = "Ranked \(placed.count) papers"

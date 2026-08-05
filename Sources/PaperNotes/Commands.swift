@@ -56,6 +56,8 @@ enum Commands {
 
         var counts: [Verdict: Int] = [:]
         var scores: [Int] = []
+        MainActor.assumeIsolated {
+        Library.shared.batch({ "appraise: \($0) papers" }) {
         for (i, paper) in targets.enumerated() {
             guard let result = Judge.appraise(paper) else {
                 print(String(format: "  %2d/%d  ??  %@ — no verdict",
@@ -73,6 +75,8 @@ enum Commands {
                          (result.verdict.label as NSString).utf8String!, result.score,
                          String(paper.title.isEmpty ? paper.arxivID : paper.title).prefix(52)
                             + "\n            " + result.note))
+        }
+        }
         }
 
         print("\nspread: " + Verdict.allCases
@@ -129,6 +133,8 @@ enum Commands {
 
         var counts: [Verdict: Int] = [:]
         let byID = Dictionary(uniqueKeysWithValues: batch.map { (PDFRefs.normalise($0.arxivID), $0) })
+        MainActor.assumeIsolated {
+        Library.shared.batch({ "rank: \($0) papers by how interesting the idea is" }) {
         for p in placements {
             guard var paper = byID[p.arxivID] else { continue }
             paper.appraisal = p.band
@@ -139,6 +145,8 @@ enum Commands {
                          (p.band.label as NSString).utf8String!,
                          String((paper.title.isEmpty ? paper.arxivID : paper.title).prefix(56))
                             + (p.reason.isEmpty ? "" : "\n              " + p.reason)))
+        }
+        }
         }
         print("\nbands: " + Verdict.allCases
             .filter { $0 != .unset && (counts[$0] ?? 0) > 0 }
