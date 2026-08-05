@@ -291,10 +291,13 @@ enum Commands {
             // Calls the shared prompt rather than carrying a copy. It carried one
             // for months, which is how the CLI came to be running an older rubric
             // than the button while a comment claimed the two could not drift.
-            guard let reply = Judge.gradeNote(paper) else {
+            let force = args.contains("--force")
+            let result = GradeCache.grade(paper, force: force)
+            guard let reply = result.text else {
                 print("   the judge did not reply")
                 continue
             }
+            if result.cached { print("   (saved from an earlier run — pass --force to redo)") }
             for line in reply.components(separatedBy: "\n") {
                 print(line.isEmpty ? "" : "   " + line)
             }

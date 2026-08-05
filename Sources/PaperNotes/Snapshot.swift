@@ -70,10 +70,15 @@ enum Snapshot {
         if arguments.contains("recommend") {
             model.recommendations = Snapshot.sampleCandidates
         }
+        if arguments.contains("grade") {
+            model.gradeResult = Snapshot.sampleGrade
+        }
 
         let view = AnyView(
             arguments.contains("graph")
                 ? AnyView(GraphView(model: model).frame(width: width, height: height))
+                : arguments.contains("grade")
+                ? AnyView(GradeSheet(model: model).frame(width: width, height: height))
                 : arguments.contains("recommend")
                 ? AnyView(RecommendationsView(model: model, scrolls: false).frame(width: width, height: height))
                 : AnyView(EditorPane(model: model, leftWidth: width0).frame(width: width, height: height))
@@ -96,6 +101,25 @@ enum Snapshot {
         }
         exit(0)
     }
+
+    /// A real reply, shortened. The markdown body renders in a WKWebView that
+    /// ImageRenderer cannot draw, so what a snapshot checks here is the native
+    /// chrome around it — badge, title, footer — and that the body gets the space.
+    static let sampleGrade = """
+    ANSWERS:
+    - **Why only under shared initialization.** When $\\theta^0_S = \\theta^0_T$ the
+      student already predicts what the un-finetuned teacher predicts, so the
+      zeroth-order term of its gradient vanishes.
+    - **One step, not convergence.** Theorem 1 is a directional claim about a single
+      infinitesimal gradient step, with no statement about iterating.
+    GRADE: THIN
+    MISSED: The misalignment transmission, which is what turns this from an owl
+    curiosity into a claim that filtering cannot make distillation safe.
+    CHECK: "the numbers carry no semantic trace" is stated as established, but the
+    paper hedges it twice and calls its own definition "not a rigorous definition".
+    ASK: What was the control condition in the animal experiment, and which
+    alternative explanation does it eliminate?
+    """
 
     /// Real ids and real verdicts from a recommender run, so the widths in the
     /// snapshot are the widths you will actually see.

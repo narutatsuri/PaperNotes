@@ -358,6 +358,52 @@ enum SelfTest {
               byInterest.map(\.arxivID) == ["9000.00002", "9000.00003", "9000.00001"],
               "an absent grade is not a low one")
 
+        // --- grade report parsing
+        let reply = """
+        ANSWERS:
+        - **Why shared init.** Because $\\theta^0_S = \\theta^0_T$ makes the
+          zeroth-order term vanish.
+        - The theorem is one step, not convergence.
+        GRADE: THIN
+        MISSED: The misalignment result, which is the load-bearing one.
+        CHECK: "carries no semantic trace" is stated as established; the paper hedges.
+        ASK: What was the control condition in the animal experiment?
+        """
+        let report = GradeReport.parse(reply)
+        check("grade parses to a bare label", report.grade == "THIN")
+        check("multi-line answers stay together",
+              report.answers.contains("zeroth-order") && report.answers.contains("one step"),
+              "a wrapped bullet must not be cut at the line break")
+        check("each section lands in its own field",
+              report.missed.contains("misalignment") && report.check.contains("hedges")
+                && report.ask.contains("control condition"))
+        check("a label mid-sentence does not split a section",
+              !GradeReport.parse("MISSED: you should CHECK: this claim later")
+                  .missed.isEmpty,
+              "only a line-leading label starts a new section")
+        check("a reply in no known shape is not silently eaten",
+              GradeReport.parse("I think the notes are fine.").isEmpty,
+              "the sheet falls back to showing it verbatim")
+        check("loose preamble is kept",
+              GradeReport.parse("Here you go.\nGRADE: SOLID").preamble == "Here you go.")
+        check("the grade is not repeated in the rendered body",
+              !report.markdown(rawFallback: "").contains("THIN"),
+              "it is drawn as a badge instead")
+
+        // Caching must key on everything the prompt depends on.
+        var noteA = Paper(arxivID: "2507.14805")
+        noteA.body = "## Claim\n\nSomething about number sequences."
+        var noteB = noteA
+        noteB.body += " And one more sentence."
+        check("an unchanged note reuses its key",
+              GradeCache.key(for: noteA) == GradeCache.key(for: noteA),
+              "otherwise every press is a fresh call")
+        check("editing the note invalidates the key",
+              GradeCache.key(for: noteA) != GradeCache.key(for: noteB))
+        check("a different paper is a different key",
+              GradeCache.key(for: noteA)
+                != GradeCache.key(for: { var p = noteA; p.arxivID = "2501.12948"; return p }()))
+
         // --- questions the grader must answer
         var asked = Paper(arxivID: "3000.00001")
         asked.body = """

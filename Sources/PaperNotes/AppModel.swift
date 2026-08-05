@@ -40,6 +40,9 @@ final class AppModel {
     // seconds, so both are async with visible progress rather than a frozen window.
     var gradeResult: String?
     var isGrading = false
+    /// Whether the shown grade came off disk. Surfaced so a result that appears
+    /// instantly is explained rather than mistaken for the model repeating itself.
+    var gradeWasCached = false
     /// Ids currently being appraised, so several adds in a row each show progress.
     var appraising: Set<String> = []
     var isRanking = false
@@ -250,23 +253,43 @@ final class AppModel {
 
     // MARK: - Judge-backed features
 
-    /// Grades the note in front of you. Judges the note, not the paper: whether you
-    /// understood it and what you missed.
-    func gradeCurrentNote() {
-        guard let paper = draft, paper.isSubstantive, !isGrading else {
-            if draft?.isSubstantive == false { status = "Write something first — there is nothing to grade." }
+    /// Grades the note in front of you. Judges the note, not the paper: whether
+    /// you understood it, what you missed — and answers what you asked.
+    ///
+    /// Content-addressed: an unchanged note over an unchanged PDF produces the
+    /// same key, so pressing the button twice is instant and costs nothing.
+    /// `force` is the Grade-again path, which drops the entry first.
+    func gradeCurrentNote(force: Bool = false) {
+        guard let paper = draft, !isGrading else { return }
+        guard paper.isSubstantive else {
+            status = "Write something first — there is nothing to grade."
+            return
+        }
+        if !force, let cached = GradeCache.load(GradeCache.key(for: paper)) {
+            gradeResult = cached
+            gradeWasCached = true
+            status = "Graded \(paper.arxivID) · saved from an earlier run"
             return
         }
         guard Judge.isAvailable else { status = "claude CLI not found."; return }
+
         isGrading = true
-        gradeResult = nil
-        status = "Grading…"
+        gradeWasCached = false
+        let asked = paper.questions
+        status = asked.isEmpty
+            ? "Grading…"
+            : "Reading the paper for your \(asked.count) question\(asked.count == 1 ? "" : "s")…"
         Task.detached {
-            let text = Judge.gradeNote(paper)
+            let text = GradeCache.grade(paper, force: force).text
             await MainActor.run {
-                self.gradeResult = text ?? "The judge did not reply."
                 self.isGrading = false
-                self.status = text == nil ? "Grading failed." : "Graded \(paper.arxivID)"
+                guard let text else {
+                    self.gradeResult = nil
+                    self.status = "The judge did not reply."
+                    return
+                }
+                self.gradeResult = text
+                self.status = "Graded \(paper.arxivID)"
             }
         }
     }

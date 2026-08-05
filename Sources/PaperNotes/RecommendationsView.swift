@@ -179,34 +179,89 @@ struct RecommendationsView: View {
     }
 }
 
-/// The grading result. A sheet rather than a pane: you read it once, act on it, and
-/// go back to the note.
+/// The grading result: your answers first, then the assessment.
+///
+/// Rendered through the same markdown+KaTeX view the note editor uses, because
+/// the answers arrive full of quoted maths — a plain Text view showed a proof
+/// of the paper's Appendix C as one unbroken grey paragraph.
 struct GradeSheet: View {
     @Bindable var model: AppModel
     @Environment(\.dismiss) private var dismiss
 
+    private var report: GradeReport { GradeReport.parse(model.gradeResult ?? "") }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("How your note holds up")
-                .font(.system(size: 14, weight: .semibold))
-            Text("Graded against the paper itself — what you missed, and what you may have overstated.")
-                .font(.system(size: 10)).foregroundStyle(.secondary)
+        VStack(spacing: 0) {
+            header
             Divider()
-            ScrollView {
-                Text(model.gradeResult ?? "")
-                    .font(.system(size: 12))
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .frame(minHeight: 240)
-            HStack {
-                Spacer()
-                Button("Done") { model.gradeResult = nil; dismiss() }
-                    .keyboardShortcut(.defaultAction)
-            }
+            MarkdownPreview(markdown: report.markdown(rawFallback: model.gradeResult ?? ""))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .layoutPriority(1)
+            Divider()
+            footer
         }
-        .padding(18)
-        .frame(width: 560)
+        .frame(width: 720, height: 620)
+    }
+
+    private var header: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            if !report.grade.isEmpty {
+                Text(report.grade)
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 9).padding(.vertical, 3)
+                    .background(Capsule().fill(colour(report.grade)))
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(model.draft?.title.isEmpty == false
+                     ? model.draft!.title : (model.draft?.arxivID ?? "Your note"))
+                    .font(.system(size: 13, weight: .semibold))
+                    .lineLimit(1)
+                Text(verdictBlurb(report.grade))
+                    .font(.system(size: 10)).foregroundStyle(.secondary)
+            }
+            Spacer()
+        }
+        .padding(.horizontal, 16).padding(.vertical, 11)
+    }
+
+    private var footer: some View {
+        HStack(spacing: 10) {
+            if model.gradeWasCached {
+                Label("Saved from an earlier run — your note has not changed since",
+                      systemImage: "clock.arrow.circlepath")
+                    .font(.system(size: 10)).foregroundStyle(.tertiary)
+            }
+            Spacer()
+            Button("Grade again") { model.gradeCurrentNote(force: true) }
+                .controlSize(.small)
+                .disabled(model.isGrading)
+                .help("Ignores the saved result and asks Claude again")
+            Button("Done") { model.gradeResult = nil; dismiss() }
+                .keyboardShortcut(.defaultAction)
+        }
+        .padding(.horizontal, 16).padding(.vertical, 10)
+    }
+
+    /// The note scale, which is deliberately not the paper scale — SOLID here is
+    /// a statement about your writing, not about the paper.
+    private func colour(_ grade: String) -> Color {
+        switch grade {
+        case "SOLID": return Color(hex: 0x0CA30C)
+        case "PARTIAL": return Color(hex: 0x2A78D6)
+        case "THIN": return Color(hex: 0xEC835A)
+        case "WRONG": return Color(hex: 0xC5343A)
+        default: return Color(hex: 0x898781)
+        }
+    }
+
+    private func verdictBlurb(_ grade: String) -> String {
+        switch grade {
+        case "SOLID": return "Your note holds up against the paper."
+        case "PARTIAL": return "Right as far as it goes; something load-bearing is missing."
+        case "THIN": return "Accurate but shallow — the paper's substance isn't here yet."
+        case "WRONG": return "Something in the note misstates what the paper claims."
+        default: return "Graded against the paper itself."
+        }
     }
 }
