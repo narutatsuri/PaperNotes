@@ -231,8 +231,11 @@ enum Commands {
     /// alongside the notes and readable without the app.
     private static func write(_ candidates: [Recommender.Candidate], library: [Paper]) {
         var out = "# Recommended reading\n\n"
-        out += "Papers your library cites repeatedly but that you have not read.\n"
-        out += "Generated from \(library.count) papers; starred papers count treble.\n\n"
+        let followed = candidates.filter { if case .author = $0.source { return true }; return false }
+        out += "New work by the people you follow, and papers your library keeps citing.\n"
+        out += "Generated from \(library.count) papers"
+        out += followed.isEmpty ? "" : " and \(TrustedAuthors.names().count) trusted author(s)"
+        out += "; starred papers count treble.\n\n"
         for c in candidates {
             let title = c.title.isEmpty ? "arXiv:\(c.arxivID)" : c.title
             out += "## \(c.verdict.isEmpty ? "" : c.verdict + " · ")\(title)\n\n"
