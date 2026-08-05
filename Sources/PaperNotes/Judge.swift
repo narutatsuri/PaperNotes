@@ -55,31 +55,66 @@ enum Judge {
     }
 
     /// The grading prompt, shared by the CLI and the button so they cannot drift.
+    ///
+    /// It answers your questions as well as grading you. The note template has a
+    /// "What I didn't understand" heading precisely to collect confusion, and a
+    /// grader that reads that section only to mark you down for it is using the
+    /// most valuable thing in the note as evidence against you.
     static func gradeNote(_ paper: Paper) -> String? {
-        let excerpt = excerpt(of: paper.pdfPath)
+        let questions = paper.questions
+        // A question about section 5 cannot be answered from the first six pages.
+        // The wider excerpt is only paid for when there is something to answer.
+        let excerpt = questions.isEmpty
+            ? excerpt(of: paper.pdfPath)
+            : excerpt(of: paper.pdfPath, pages: 25, limit: 90_000)
         guard !excerpt.isEmpty else { return "No PDF text available for this paper." }
+
+        var asked = ""
+        if !questions.confusionSection.isEmpty {
+            asked += "\n=== WHAT THEY DID NOT UNDERSTAND ===\n\(questions.confusionSection)\n"
+        }
+        if !questions.elsewhere.isEmpty {
+            asked += "\n=== QUESTIONS ELSEWHERE IN THE NOTE ===\n"
+                + questions.elsewhere.map { "- \($0)" }.joined(separator: "\n") + "\n"
+        }
+
+        let answerBlock = questions.isEmpty ? "" : """
+
+        ANSWERS: answer every question and confusion listed above, each on its own
+        line beginning "- ". Answer them properly, as a colleague who has read the
+        paper would: give the actual explanation, cite the section or figure, and
+        quote the paper where it settles the matter. If the paper genuinely does not
+        answer one, say so plainly and say what it would take to find out — do not
+        manufacture an answer. This section comes first because it is the reason
+        they asked.
+        """
+
+        let noRepeat = questions.isEmpty
+            ? "" : " Do not repeat a question they already asked above."
+
         return ask("""
-        A researcher wrote the notes below after reading this paper. Grade the
-        NOTES, not the paper. You have the paper's opening pages for reference.
+        A researcher wrote the notes below after reading this paper. You have the
+        paper for reference. Do two things: answer what they asked, and grade the
+        NOTES — not the paper.
 
         Be specific and honest. Vague praise is useless to them. If the notes
         misstate the paper's claim, say so plainly and quote the paper.
 
-        === PAPER (opening pages) ===
+        === PAPER ===
         \(excerpt)
 
         === THEIR NOTES ===
         \(paper.body)
-
-        Reply in exactly this shape, no preamble:
+        \(asked)
+        Reply in exactly this shape, no preamble:\(answerBlock)
         GRADE: one of SOLID, PARTIAL, THIN, WRONG
         MISSED: the single most important thing the paper argues that the notes
         do not engage with, one sentence.
         CHECK: one claim in the notes that is inaccurate or overstated, quoting
         the paper — or "nothing inaccurate" if there is none.
         ASK: one question they should be able to answer about this paper but
-        probably cannot from these notes alone.
-        """, timeout: 240)
+        probably cannot from these notes alone.\(noRepeat)
+        """, timeout: 300)
     }
 
     /// Grades the *paper*, on whether the idea in it is worth your attention.

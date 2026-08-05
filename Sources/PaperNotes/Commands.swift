@@ -284,40 +284,19 @@ enum Commands {
 
         for paper in subjects {
             print("\n── \(paper.arxivID)  \(paper.title.prefix(56))")
-            let excerpt = Judge.excerpt(of: paper.pdfPath)
-            guard !excerpt.isEmpty else {
-                print("   no PDF text available — skipped")
+            let asked = paper.questions
+            if !asked.isEmpty {
+                print("   answering \(asked.count) question\(asked.count == 1 ? "" : "s") from your note")
+            }
+            // Calls the shared prompt rather than carrying a copy. It carried one
+            // for months, which is how the CLI came to be running an older rubric
+            // than the button while a comment claimed the two could not drift.
+            guard let reply = Judge.gradeNote(paper) else {
+                print("   the judge did not reply")
                 continue
             }
-            let prompt = """
-            A researcher wrote the notes below after reading this paper. Grade the
-            NOTES, not the paper. You have the paper's opening pages for reference.
-
-            Be specific and honest. Vague praise is useless to them. If the notes
-            misstate the paper's claim, say so plainly and quote the paper.
-
-            === PAPER (opening pages) ===
-            \(excerpt)
-
-            === THEIR NOTES ===
-            \(paper.body)
-
-            Reply in exactly this shape, no preamble:
-            GRADE: one of SOLID, PARTIAL, THIN, WRONG
-            MISSED: the single most important thing the paper argues that the notes
-            do not engage with, one sentence.
-            CHECK: one claim in the notes that is inaccurate or overstated, quoting
-            the paper — or "nothing inaccurate" if there is none.
-            ASK: one question they should be able to answer about this paper but
-            probably cannot from these notes alone.
-            """
-            guard let reply = Judge.ask(prompt, timeout: 240) else {
-                print("   judge did not reply")
-                continue
-            }
-            for line in reply.components(separatedBy: "\n")
-            where !line.trimmingCharacters(in: .whitespaces).isEmpty {
-                print("   \(line)")
+            for line in reply.components(separatedBy: "\n") {
+                print(line.isEmpty ? "" : "   " + line)
             }
         }
         exit(0)

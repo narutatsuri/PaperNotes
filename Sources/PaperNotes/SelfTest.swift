@@ -358,6 +358,41 @@ enum SelfTest {
               byInterest.map(\.arxivID) == ["9000.00002", "9000.00003", "9000.00001"],
               "an absent grade is not a low one")
 
+        // --- questions the grader must answer
+        var asked = Paper(arxivID: "3000.00001")
+        asked.body = """
+        ## Claim, in my words
+
+        Filler tokens carry real computation.
+
+        ## Evidence — what convinced me, or didn't
+
+        Is the depth-order result robust to longer sequences?
+
+        ## What I didn't understand
+
+        No idea why the probe recovers anything at all here.
+        Also unclear how they rule out the tokenizer explaining it.
+
+        ## Connections
+        """
+        let q = asked.questions
+        check("the confusion section is taken whole",
+              q.confusionSection.contains("why the probe recovers")
+                && q.confusionSection.contains("rule out the tokenizer"),
+              "a confusion with a full stop is still a question")
+        check("a question elsewhere in the note is found",
+              q.elsewhere == ["Is the depth-order result robust to longer sequences?"])
+        check("headings and template comments are not questions",
+              !q.elsewhere.contains { $0.hasPrefix("#") || $0.hasPrefix("<!--") })
+        check("a confusion line is not counted twice",
+              !q.elsewhere.contains { q.confusionSection.contains($0) })
+        check("every question is counted, not every field",
+              q.count == 3, "two confusions plus one question elsewhere, not 2")
+        check("an empty note asks nothing",
+              Paper(arxivID: "3000.00002").questions.isEmpty,
+              "the template's own prompts must not read as questions")
+
         // --- trusted authors
         // arXiv author search is a text query, so it returns near-misses. Matching
         // loosely here would file a stranger's paper under someone you follow.

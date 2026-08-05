@@ -129,6 +129,44 @@ struct Paper: Identifiable, Equatable {
     }
 
     var confusions: String { section("What I didn't understand") }
+
+    /// What you asked yourself while reading, for the grader to answer.
+    ///
+    /// The whole "What I didn't understand" section counts, punctuation or not —
+    /// that heading exists to collect confusion, and "no idea why the proxy
+    /// correlates" is a question with a full stop on it. Anything ending in a
+    /// question mark elsewhere in the note counts too, since the good questions
+    /// tend to arrive while writing about something else.
+    struct Questions: Equatable {
+        var confusionSection = ""
+        var elsewhere: [String] = []
+        var isEmpty: Bool { confusionSection.isEmpty && elsewhere.isEmpty }
+
+        /// How many things were actually asked. The confusion section is one field
+        /// but usually several questions, so counting it as one under-reports what
+        /// the grader is about to answer.
+        var count: Int {
+            confusionSection.components(separatedBy: "\n")
+                .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.count
+                + elsewhere.count
+        }
+    }
+
+    var questions: Questions {
+        let confusion = confusions
+        let inConfusion = Set(confusion.components(separatedBy: "\n")
+            .map { $0.trimmingCharacters(in: .whitespaces) })
+        var elsewhere: [String] = []
+        for raw in body.components(separatedBy: "\n") {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            guard line.hasSuffix("?") else { continue }
+            // Headings and the template's own comment prompts are not your questions.
+            guard !line.hasPrefix("#"), !line.hasPrefix("<!--"), !inConfusion.contains(line)
+            else { continue }
+            elsewhere.append(line)
+        }
+        return Questions(confusionSection: confusion, elsewhere: elsewhere)
+    }
 }
 
 // MARK: - Markdown round-trip
