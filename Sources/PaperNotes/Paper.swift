@@ -26,7 +26,14 @@ struct Paper: Identifiable, Equatable {
     var year: Int?
     var venue: String = ""
     var readOn: Date?
+    /// Yours. Never written by the app.
     var verdict: Verdict = .unset
+    /// Claude's, written when the paper is added. Kept in a separate field rather
+    /// than filling `verdict` in: overwriting your judgement with a machine's is the
+    /// one thing a reading tool must not do, and once they are separate you can also
+    /// see where you disagreed.
+    var appraisal: Verdict = .unset
+    var appraisalNote: String = ""
     var tags: [String] = []
     /// arXiv ids extracted from this paper's bibliography. The graph is built from
     /// these, because the free APIs have no reference lists for recent preprints.
@@ -43,6 +50,18 @@ struct Paper: Identifiable, Equatable {
     var starred: Bool = false
 
     var id: String { arxivID }
+
+    /// What the badge shows. Yours wins whenever you have one; otherwise Claude's
+    /// stands in, which is the whole point — the shelf is labelled without you
+    /// having to label it.
+    var effectiveVerdict: Verdict { verdict != .unset ? verdict : appraisal }
+
+    /// True once you have disagreed with the appraisal in writing. Worth surfacing:
+    /// the papers where your read diverges from a first-pass machine read are the
+    /// ones you actually thought about.
+    var overridesAppraisal: Bool {
+        verdict != .unset && appraisal != .unset && verdict != appraisal
+    }
 
     /// Prompts chosen because a summary structurally cannot answer them for you.
     static let template = """
@@ -124,6 +143,8 @@ extension Paper {
         if !venue.isEmpty { out += "venue: \(Self.escape(venue))\n" }
         if let readOn { out += "read: \(Self.iso.string(from: readOn))\n" }
         if verdict != .unset { out += "verdict: \(verdict.rawValue)\n" }
+        if appraisal != .unset { out += "appraisal: \(appraisal.rawValue)\n" }
+        if !appraisalNote.isEmpty { out += "appraisal_note: \(Self.escape(appraisalNote))\n" }
         if !tags.isEmpty { out += "tags: \(tags.joined(separator: ", "))\n" }
         if !refs.isEmpty { out += "refs: \(refs.joined(separator: ", "))\n" }
         if !pdfPath.isEmpty { out += "pdf: \(pdfPath)\n" }
@@ -161,6 +182,8 @@ extension Paper {
         self.venue = front["venue"] ?? ""
         self.readOn = front["read"].flatMap { Self.iso.date(from: $0) }
         self.verdict = Verdict(rawValue: front["verdict"] ?? "") ?? .unset
+        self.appraisal = Verdict(rawValue: front["appraisal"] ?? "") ?? .unset
+        self.appraisalNote = front["appraisal_note"] ?? ""
         self.tags = Self.list(front["tags"], separator: ",")
         self.refs = Self.list(front["refs"], separator: ",")
         self.pdfPath = front["pdf"] ?? ""

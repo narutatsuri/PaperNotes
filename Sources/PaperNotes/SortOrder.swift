@@ -3,7 +3,7 @@ import Foundation
 /// How the sidebar is ordered. Publication date by default — the question when
 /// looking at a reading list is usually "what is recent", not "what did I open last".
 enum SortOrder: String, CaseIterable, Identifiable {
-    case published, added, citations, title, unread
+    case published, added, interest, citations, title, unread
 
     var id: String { rawValue }
 
@@ -11,6 +11,7 @@ enum SortOrder: String, CaseIterable, Identifiable {
         switch self {
         case .published: return "Publication date"
         case .added: return "Recently added"
+        case .interest: return "Most interesting"
         case .citations: return "Most cited"
         case .title: return "Title"
         case .unread: return "Unread first"
@@ -24,6 +25,15 @@ enum SortOrder: String, CaseIterable, Identifiable {
             return papers.sorted { ($0.year ?? 0, $0.arxivID) > ($1.year ?? 0, $1.arxivID) }
         case .added:
             return papers.sorted { ($0.readOn ?? .distantPast) > ($1.readOn ?? .distantPast) }
+        case .interest:
+            // By the grade on the shelf — yours where you wrote one, Claude's
+            // otherwise — then by recency inside each band. Ungraded papers sink,
+            // because an absent grade is not a low one.
+            return papers.sorted { a, b in
+                let l = interestRank(a), r = interestRank(b)
+                if l != r { return l < r }
+                return (a.year ?? 0, a.arxivID) > (b.year ?? 0, b.arxivID)
+            }
         case .citations:
             return papers.sorted { $0.citations == $1.citations
                 ? $0.arxivID > $1.arxivID : $0.citations > $1.citations }
@@ -38,6 +48,18 @@ enum SortOrder: String, CaseIterable, Identifiable {
                 if a.starred != b.starred { return a.starred }
                 return (a.year ?? 0) > (b.year ?? 0)
             }
+        }
+    }
+
+    /// `unset` ranks below every real grade rather than in the middle of the scale.
+    private static func interestRank(_ p: Paper) -> Int {
+        switch p.effectiveVerdict {
+        case .gold: return 0
+        case .solid: return 1
+        case .mixed: return 2
+        case .thin: return 3
+        case .garbage: return 4
+        case .unset: return 5
         }
     }
 }

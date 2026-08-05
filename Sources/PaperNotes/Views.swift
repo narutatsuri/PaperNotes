@@ -177,11 +177,20 @@ struct ContentView: View {
                                     .font(.system(size: 8))
                                     .foregroundStyle(Color(hex: 0xEDA100))
                             }
-                            if p.verdict != .unset {
-                                Text(p.verdict.label)
+                            // Claude's grade until you write your own over it, so the
+                            // list is sorted by interest from the moment a paper
+                            // lands rather than only after you have read it.
+                            if p.effectiveVerdict != .unset {
+                                Text(p.effectiveVerdict.label)
                                     .font(.system(size: 8, weight: .semibold))
                                     .padding(.horizontal, 4).padding(.vertical, 1)
-                                    .background(Capsule().fill(.quaternary))
+                                    .background(Capsule().fill(
+                                        p.verdict == .unset ? AnyShapeStyle(.quinary)
+                                                            : AnyShapeStyle(.quaternary)))
+                            }
+                            if model.appraising.contains(p.arxivID) {
+                                ProgressView().controlSize(.small).scaleEffect(0.4)
+                                    .frame(width: 10, height: 10)
                             }
                             Text(p.arxivID).font(.system(size: 9).monospaced())
                             if !p.refs.isEmpty { Text("\(p.refs.count) refs").font(.system(size: 9)) }
@@ -375,6 +384,46 @@ private struct NoteHeader: View {
             // The row keeps a fixed height whatever it contains, so selecting a
             // different paper can never shift the panes below it.
             .frame(height: 22)
+
+            appraisalRow
+                // Same reason: one line, always, whatever it holds. A reason that
+                // wrapped to two lines on some papers would move the editor.
+                .frame(height: 15)
+        }
+    }
+}
+
+private extension NoteHeader {
+    /// Claude's read on whether the idea is worth your time — graded on how
+    /// surprising and generative it is, not on how carefully it was executed.
+    @ViewBuilder
+    var appraisalRow: some View {
+        HStack(spacing: 6) {
+            if model.appraising.contains(paper.arxivID) {
+                ProgressView().controlSize(.small).scaleEffect(0.55)
+                    .frame(width: 12, height: 12)
+                Text("Claude is reading it…")
+                    .font(.system(size: 10)).foregroundStyle(.tertiary)
+            } else if paper.appraisal != .unset {
+                Text("Claude: \(paper.appraisal.label)")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                Text(paper.appraisalNote)
+                    .font(.system(size: 10)).foregroundStyle(.tertiary)
+                    .lineLimit(1).truncationMode(.tail)
+                    // The full sentence is in the note file either way; the tooltip
+                    // saves opening it.
+                    .help(paper.appraisalNote)
+                if paper.overridesAppraisal {
+                    Text("· you said \(paper.verdict.label)")
+                        .font(.system(size: 9)).foregroundStyle(.tertiary)
+                }
+            } else if !paper.pdfPath.isEmpty && Judge.isAvailable {
+                Button("Ask Claude if it's worth reading") { model.appraise(paper) }
+                    .buttonStyle(.link)
+                    .font(.system(size: 10))
+            }
+            Spacer()
         }
     }
 }

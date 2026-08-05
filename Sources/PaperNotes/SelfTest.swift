@@ -310,6 +310,48 @@ enum SelfTest {
               starRanked.first?.arxivID == "9000.00007",
               "one starred citer (weight 3) beats two unstarred (weight 2)")
 
+        // --- appraisal
+        let ap = Judge.parseAppraisal("VERDICT: GOLD\nWHY: names emergent misalignment.")
+        check("appraisal parses", ap?.verdict == .gold && ap?.note.contains("misalignment") == true)
+        check("qualified appraisal takes the head word",
+              Judge.parseAppraisal("VERDICT: SOLID (leaning MIXED)\nWHY: x")?.verdict == .solid)
+        check("an unrecognised grade is dropped, not defaulted",
+              Judge.parseAppraisal("VERDICT: EXCELLENT\nWHY: x") == nil,
+              "a wrong label on the shelf is worse than an empty one")
+        check("prose reply yields nothing",
+              Judge.parseAppraisal("This paper is quite interesting overall.") == nil)
+        check("the judge may not return unset",
+              Judge.parseAppraisal("VERDICT: UNSET\nWHY: x") == nil)
+
+        var appraised = Paper(arxivID: "2601.00001")
+        appraised.appraisal = .gold
+        appraised.appraisalNote = "Turns the usual framing inside out: reward hacking as a cause, not a symptom."
+        check("your verdict wins when you have one",
+              { var p = appraised; p.verdict = .thin; return p.effectiveVerdict == .thin }())
+        check("Claude's stands in when you have not judged",
+              appraised.effectiveVerdict == .gold)
+        check("disagreement is detectable",
+              { var p = appraised; p.verdict = .thin; return p.overridesAppraisal }())
+        check("agreement is not disagreement",
+              { var p = appraised; p.verdict = .gold; return !p.overridesAppraisal }())
+        if let round = Paper(markdown: appraised.markdown) {
+            check("appraisal survives the file round-trip",
+                  round.appraisal == .gold && round.appraisalNote == appraised.appraisalNote)
+            check("an appraisal alone leaves your verdict empty",
+                  round.verdict == .unset, "the app never writes into your field")
+        } else {
+            check("appraisal survives the file round-trip", false, "did not parse back")
+        }
+
+        let byInterest = SortOrder.apply(.interest, to: [
+            { var p = Paper(arxivID: "9000.00001"); p.year = 2026; return p }(),
+            { var p = Paper(arxivID: "9000.00002"); p.year = 2020; p.appraisal = .gold; return p }(),
+            { var p = Paper(arxivID: "9000.00003"); p.year = 2026; p.appraisal = .thin; return p }()
+        ])
+        check("most interesting sorts by grade, ungraded last",
+              byInterest.map(\.arxivID) == ["9000.00002", "9000.00003", "9000.00001"],
+              "an absent grade is not a low one")
+
         let parsed = Recommender.parseVerdict("VERDICT: ESSENTIAL\nWHY: introduces GRPO.")
         check("judge reply parses", parsed.verdict == "ESSENTIAL" && parsed.reason.contains("GRPO"))
         let junk = Recommender.parseVerdict("I think this paper is quite good actually")

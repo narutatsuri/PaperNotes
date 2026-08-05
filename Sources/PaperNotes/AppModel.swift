@@ -10,6 +10,14 @@ enum Prefs {
         get { d.bool(forKey: "pushEnabled") }
         set { d.set(newValue, forKey: "pushEnabled") }
     }
+
+    /// On by default — the appraisal is the thing that makes a growing library
+    /// navigable without reading all of it twice. Off is one menu item away for
+    /// anyone who would rather not spend a `claude` call per paper.
+    static var autoAppraise: Bool {
+        get { d.object(forKey: "autoAppraise") == nil ? true : d.bool(forKey: "autoAppraise") }
+        set { d.set(newValue, forKey: "autoAppraise") }
+    }
 }
 
 @MainActor
@@ -32,6 +40,8 @@ final class AppModel {
     // seconds, so both are async with visible progress rather than a frozen window.
     var gradeResult: String?
     var isGrading = false
+    /// Ids currently being appraised, so several adds in a row each show progress.
+    var appraising: Set<String> = []
     var recommendations: [Recommender.Candidate] = []
     var isRecommending = false
     var recommendProgress = ""
@@ -152,6 +162,34 @@ final class AppModel {
             : "Added \(id) · \(paper.refs.count) references extracted"
 
         if pdf != nil { startReading(paper) }
+        if Prefs.autoAppraise { appraise(paper) }
+    }
+
+    /// Asks Claude whether the idea in this paper is worth your time, and files the
+    /// answer alongside the note. Runs off the main thread and re-reads the paper
+    /// from disk before writing, so it cannot clobber notes typed while it thought.
+    func appraise(_ paper: Paper) {
+        guard !paper.pdfPath.isEmpty, Judge.isAvailable else { return }
+        appraising.insert(paper.arxivID)
+        Task.detached {
+            let result = Judge.appraise(paper)
+            await MainActor.run {
+                self.appraising.remove(paper.arxivID)
+                guard let result else { return }
+                guard var current = Library.shared.paper(withID: paper.arxivID) else { return }
+                current.appraisal = result.verdict
+                current.appraisalNote = result.note
+                Library.shared.save(current)
+                // The open draft holds unsaved edits; patch the two fields in place
+                // rather than replacing it with what is on disk.
+                if self.draft?.arxivID == current.arxivID {
+                    self.draft?.appraisal = result.verdict
+                    self.draft?.appraisalNote = result.note
+                }
+                self.refresh()
+                self.status = "\(result.verdict.label) · \(result.note)"
+            }
+        }
     }
 
     /// Opens the PDF for reading and gets the two windows onto different screens.

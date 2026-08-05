@@ -58,6 +58,9 @@ struct PaperNotesApp: App {
         if let i = args.firstIndex(of: "--recommend") {
             Commands.recommend(Array(args[(i + 1)...]))
         }
+        if let i = args.firstIndex(of: "--appraise") {
+            Commands.appraise(Array(args[(i + 1)...]))
+        }
         if let i = args.firstIndex(of: "--meta") {
             Commands.meta(Array(args[(i + 1)...]))
         }
@@ -110,6 +113,9 @@ struct PaperNotesApp: App {
                 Divider()
                 GraphCommand()
                 RecommendCommand()
+                Toggle("Appraise New Papers with Claude", isOn: Binding(
+                    get: { Prefs.autoAppraise },
+                    set: { Prefs.autoAppraise = $0 }))
                 Button("Grade My Note") { model.gradeCurrentNote() }
                     .keyboardShortcut("g", modifiers: [.command, .shift])
                     .disabled(!(model.draft?.isSubstantive ?? false))

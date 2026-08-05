@@ -31,6 +31,58 @@ enum Commands {
         exit(failures == 0 ? 0 : 1)
     }
 
+    // MARK: - Appraise
+
+    /// `--appraise [all|<id>…] [--force]` — grades papers on how interesting the
+    /// idea is. New papers get this automatically; this exists to backfill a library
+    /// that predates the feature, and to re-run one paper after a rubric change.
+    static func appraise(_ args: [String]) -> Never {
+        guard Judge.isAvailable else { print("claude CLI not found."); exit(1) }
+        MainActor.assumeIsolated { Library.shared.bootstrap() }
+        let all = MainActor.assumeIsolated { Library.shared.papers }
+        let force = args.contains("--force")
+        let ids = Set(args.filter { !$0.hasPrefix("--") && $0 != "all" }.map(PDFRefs.normalise))
+
+        var targets = ids.isEmpty ? all : all.filter { ids.contains(PDFRefs.normalise($0.arxivID)) }
+        // Re-grading a paper costs a minute and changes nothing, so by default skip
+        // the ones already done.
+        if !force { targets = targets.filter { $0.appraisal == .unset } }
+        let skipped = targets.filter { $0.pdfPath.isEmpty }
+        targets = targets.filter { !$0.pdfPath.isEmpty }
+
+        print("\(all.count) papers · \(targets.count) to appraise"
+              + (skipped.isEmpty ? "" : " · \(skipped.count) skipped, no PDF"))
+        guard !targets.isEmpty else { exit(0) }
+
+        var counts: [Verdict: Int] = [:]
+        for (i, paper) in targets.enumerated() {
+            guard let result = Judge.appraise(paper) else {
+                print(String(format: "  %2d/%d  ??  %@ — no verdict",
+                             i + 1, targets.count, paper.arxivID))
+                continue
+            }
+            var updated = paper
+            updated.appraisal = result.verdict
+            updated.appraisalNote = result.note
+            MainActor.assumeIsolated { Library.shared.save(updated) }
+            counts[result.verdict, default: 0] += 1
+            print(String(format: "  %2d/%d  %-7s %@", i + 1, targets.count,
+                         (result.verdict.label as NSString).utf8String!,
+                         String(paper.title.isEmpty ? paper.arxivID : paper.title).prefix(52)
+                            + "\n            " + result.note))
+        }
+
+        print("\nspread: " + Verdict.allCases
+            .filter { $0 != .unset && (counts[$0] ?? 0) > 0 }
+            .map { "\($0.label) \(counts[$0] ?? 0)" }
+            .joined(separator: " · "))
+        // A rubric that grades everything the same has told you nothing.
+        if counts.count == 1, let only = counts.keys.first {
+            print("WARNING: every paper came back \(only.label) — the rubric is not discriminating.")
+        }
+        exit(0)
+    }
+
     // MARK: - Recommend
 
     static func recommend(_ args: [String]) -> Never {

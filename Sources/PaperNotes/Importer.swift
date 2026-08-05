@@ -170,6 +170,13 @@ enum Importer {
         imported \(added), skipped \(skipped), \(totalRefs) references extracted
         library now \(library.count) papers, \(edges.count) connections
         """)
+        // A batch import deliberately does not appraise inline: that is one claude
+        // call per paper, and a 60-paper import would sit there for the better part
+        // of an hour with no way to stop it.
+        let ungraded = library.filter { $0.appraisal == .unset && !$0.pdfPath.isEmpty }.count
+        if ungraded > 0 {
+            print("\n\(ungraded) papers have no appraisal yet — run --appraise to grade them.")
+        }
         exit(0)
     }
 }

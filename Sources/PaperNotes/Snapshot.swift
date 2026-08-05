@@ -20,10 +20,14 @@ enum Snapshot {
         // The paper with the most relations, not simply the first: the related strip
         // is only present when there are relations, so selecting an unconnected paper
         // measures the one case that cannot show the fault.
-        let richest = model.papers.max {
-            Relations.related(to: $0, in: model.papers).count
-                < Relations.related(to: $1, in: model.papers).count
-        }
+        // An explicit id wins, so a specific paper's header can be looked at; the
+        // default is the paper with the most relations, not simply the first.
+        let requested = arguments.dropFirst(3).first { PDFRefs.normalise($0).contains(".") }
+        let richest = requested.flatMap { Library.shared.paper(withID: PDFRefs.normalise($0)) }
+            ?? model.papers.max {
+                Relations.related(to: $0, in: model.papers).count
+                    < Relations.related(to: $1, in: model.papers).count
+            }
         if let richest {
             model.select(richest.arxivID)
             print("selected \(richest.arxivID) with \(model.related.count) relation(s)")
