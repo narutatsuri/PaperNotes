@@ -89,7 +89,7 @@ enum Judge {
     /// confirmation of the expected would outrank a one-seed result that overturns
     /// something. The rubric below is written to fight that, because the default
     /// behaviour of any model asked to "grade a paper" is to grade the execution.
-    static func appraise(_ paper: Paper) -> (verdict: Verdict, note: String)? {
+    static func appraise(_ paper: Paper) -> (verdict: Verdict, note: String, score: Int)? {
         let excerpt = excerpt(of: paper.pdfPath, pages: 8)
         guard !excerpt.isEmpty else { return nil }
         guard let reply = ask("""
@@ -118,17 +118,38 @@ enum Judge {
         - Leaderboard numbers on their own. A state-of-the-art result carrying no
           idea is THIN however large the margin.
 
-        The scale, in the reader's own vocabulary:
-        GOLD    — changes how you would think about the problem. Rare; a handful a year.
-        SOLID   — a real insight you would raise in conversation with a colleague.
-        MIXED   — one good idea inside routine work, or an idea you cannot yet tell is right.
-        THIN    — competent and unsurprising; you could have predicted the result.
-        GARBAGE — nothing was learned; numbers moved and no idea is present.
+        The scale is a reading decision, not a compliment. Grade by what the reader
+        should do with the paper today:
+        GOLD    — stop what you are doing and read it properly now. It changes how
+                  you would frame the problem. A handful a year.
+        SOLID   — read it in full this week. There is one specific idea you could
+                  state in a single clause, and stating it would tell a colleague
+                  something they did not know.
+        MIXED   — skim for the one idea, then stop. The rest is routine, or you
+                  cannot yet tell whether the idea is right.
+        THIN    — read the abstract and move on. Competent and unsurprising; you
+                  could have predicted the result from the title.
+        GARBAGE — do not read it. Numbers moved and nothing was learned.
+
+        Calibrate hard. These papers were all chosen and downloaded by a working
+        researcher, so they are all competent and all on-topic; that is the baseline,
+        not a qualification. In a library like this expect roughly GOLD 1 in 30,
+        SOLID 1 in 4, and the bulk MIXED or THIN. Most competent papers are THIN on
+        this scale, and that is not an insult — it means a reader who knows the area
+        would have guessed the result.
+
+        The test for SOLID: name the idea in one clause. If the best you can manage
+        is that the paper does something well, studies something carefully, or
+        provides a useful resource, it is not SOLID — it is THIN.
 
         === PAPER (opening pages) ===
         \(excerpt)
 
-        Reply in exactly two lines, no preamble:
+        Reply in exactly three lines, no preamble:
+        SCORE: an integer 0-100 for how much this paper changes what the reader
+        would work on or how they would frame the problem. 0 = they could have
+        written the abstract themselves. 100 = it redirects a research agenda.
+        Use the whole range; most papers are not near either end.
         VERDICT: one of GOLD, SOLID, MIXED, THIN, GARBAGE
         WHY: one sentence, at most 30 words, naming the specific idea and why it is
         or is not interesting. Name it concretely — "interesting approach" is useless.
@@ -137,13 +158,17 @@ enum Judge {
     }
 
     /// Split out from `appraise` so the parsing is testable without a model call.
-    static func parseAppraisal(_ reply: String) -> (verdict: Verdict, note: String)? {
+    static func parseAppraisal(_ reply: String) -> (verdict: Verdict, note: String, score: Int)? {
         var verdict = Verdict.unset
         var note = ""
+        var score = -1
         for line in reply.components(separatedBy: "\n") {
             let t = line.trimmingCharacters(in: .whitespaces)
             let upper = t.uppercased()
-            if upper.hasPrefix("VERDICT:") {
+            if upper.hasPrefix("SCORE:") {
+                let digits = t.dropFirst(6).filter(\.isNumber)
+                score = Int(digits).map { min(100, $0) } ?? -1
+            } else if upper.hasPrefix("VERDICT:") {
                 // Tolerates a qualified label ("SOLID (leaning MIXED)") by taking the
                 // first word, the same way the recommender does.
                 let raw = t.dropFirst(8).trimmingCharacters(in: .whitespaces).lowercased()
@@ -157,7 +182,7 @@ enum Judge {
         // An unrecognised grade is dropped rather than defaulted, and `unset` is not
         // a grade the judge may return. A wrong label on a shelf is worse than none.
         guard verdict != .unset else { return nil }
-        return (verdict, note)
+        return (verdict, note, score)
     }
 
     /// First page or so of a PDF — enough for a judge to see the abstract and claims

@@ -58,6 +58,9 @@ struct PaperNotesApp: App {
         if let i = args.firstIndex(of: "--recommend") {
             Commands.recommend(Array(args[(i + 1)...]))
         }
+        if args.contains("--rank") {
+            Commands.rank([])
+        }
         if let i = args.firstIndex(of: "--appraise") {
             Commands.appraise(Array(args[(i + 1)...]))
         }
@@ -116,6 +119,9 @@ struct PaperNotesApp: App {
                 Toggle("Appraise New Papers with Claude", isOn: Binding(
                     get: { Prefs.autoAppraise },
                     set: { Prefs.autoAppraise = $0 }))
+                Button("Rank Library by Interest") { model.rankLibrary() }
+                    .keyboardShortcut("r", modifiers: [.command, .option])
+                    .disabled(model.isRanking)
                 Button("Grade My Note") { model.gradeCurrentNote() }
                     .keyboardShortcut("g", modifiers: [.command, .shift])
                     .disabled(!(model.draft?.isSubstantive ?? false))

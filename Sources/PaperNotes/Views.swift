@@ -408,6 +408,12 @@ private extension NoteHeader {
                 Text("Claude: \(paper.appraisal.label)")
                     .font(.system(size: 9, weight: .semibold))
                     .foregroundStyle(.secondary)
+                // The position is the honest part. The band is only a coarsening of
+                // it, and a band assigned without ranking meant almost nothing.
+                if paper.appraisalRank > 0 {
+                    Text("#\(paper.appraisalRank) of \(model.papers.filter { $0.appraisalRank > 0 }.count)")
+                        .font(.system(size: 9)).foregroundStyle(.tertiary)
+                }
                 Text(paper.appraisalNote)
                     .font(.system(size: 10)).foregroundStyle(.tertiary)
                     .lineLimit(1).truncationMode(.tail)

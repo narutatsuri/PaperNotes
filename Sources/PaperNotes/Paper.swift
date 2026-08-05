@@ -34,6 +34,13 @@ struct Paper: Identifiable, Equatable {
     /// see where you disagreed.
     var appraisal: Verdict = .unset
     var appraisalNote: String = ""
+    /// 0–100, from the per-paper pass. Retained only as a tiebreaker for papers the
+    /// ranking has not reached: measured across the library it clusters hard
+    /// (p25 66, median 72, p75 74), so it cannot carry an ordering by itself.
+    var appraisalScore: Int = -1
+    /// Position in the last whole-library ranking, 1 = most interesting. This is the
+    /// signal that actually orders the shelf; the band is derived from it.
+    var appraisalRank: Int = -1
     var tags: [String] = []
     /// arXiv ids extracted from this paper's bibliography. The graph is built from
     /// these, because the free APIs have no reference lists for recent preprints.
@@ -145,6 +152,8 @@ extension Paper {
         if verdict != .unset { out += "verdict: \(verdict.rawValue)\n" }
         if appraisal != .unset { out += "appraisal: \(appraisal.rawValue)\n" }
         if !appraisalNote.isEmpty { out += "appraisal_note: \(Self.escape(appraisalNote))\n" }
+        if appraisalScore >= 0 { out += "appraisal_score: \(appraisalScore)\n" }
+        if appraisalRank > 0 { out += "appraisal_rank: \(appraisalRank)\n" }
         if !tags.isEmpty { out += "tags: \(tags.joined(separator: ", "))\n" }
         if !refs.isEmpty { out += "refs: \(refs.joined(separator: ", "))\n" }
         if !pdfPath.isEmpty { out += "pdf: \(pdfPath)\n" }
@@ -184,6 +193,8 @@ extension Paper {
         self.verdict = Verdict(rawValue: front["verdict"] ?? "") ?? .unset
         self.appraisal = Verdict(rawValue: front["appraisal"] ?? "") ?? .unset
         self.appraisalNote = front["appraisal_note"] ?? ""
+        self.appraisalScore = front["appraisal_score"].flatMap(Int.init) ?? -1
+        self.appraisalRank = front["appraisal_rank"].flatMap(Int.init) ?? -1
         self.tags = Self.list(front["tags"], separator: ",")
         self.refs = Self.list(front["refs"], separator: ",")
         self.pdfPath = front["pdf"] ?? ""

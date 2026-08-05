@@ -42,6 +42,7 @@ final class AppModel {
     var isGrading = false
     /// Ids currently being appraised, so several adds in a row each show progress.
     var appraising: Set<String> = []
+    var isRanking = false
     var recommendations: [Recommender.Candidate] = []
     var isRecommending = false
     var recommendProgress = ""
@@ -179,15 +180,57 @@ final class AppModel {
                 guard var current = Library.shared.paper(withID: paper.arxivID) else { return }
                 current.appraisal = result.verdict
                 current.appraisalNote = result.note
+                current.appraisalScore = result.score
                 Library.shared.save(current)
                 // The open draft holds unsaved edits; patch the two fields in place
                 // rather than replacing it with what is on disk.
                 if self.draft?.arxivID == current.arxivID {
                     self.draft?.appraisal = result.verdict
                     self.draft?.appraisalNote = result.note
+                    self.draft?.appraisalScore = result.score
                 }
                 self.refresh()
                 self.status = "\(result.verdict.label) · \(result.note)"
+            }
+        }
+    }
+
+    /// Re-bands the whole library by ranking every paper against every other one.
+    /// One call, so it is cheap enough to run whenever the library has grown.
+    func rankLibrary() {
+        guard !isRanking, Judge.isAvailable else {
+            if !Judge.isAvailable { status = "claude CLI not found." }
+            return
+        }
+        let batch = Array(Ranker.rankable(papers).prefix(Ranker.batchLimit))
+        guard batch.count >= 4 else { status = "Too few appraised papers to rank."; return }
+        isRanking = true
+        status = "Ranking \(batch.count) papers against each other…"
+        Task.detached {
+            let reply = Judge.ask(Ranker.prompt(for: batch), timeout: 600)
+            let placed = reply.map {
+                Ranker.parse($0, known: Set(batch.map { PDFRefs.normalise($0.arxivID) }))
+            } ?? []
+            await MainActor.run {
+                self.isRanking = false
+                // Same rule as the command: a partial ranking would leave most of the
+                // shelf carrying positions from a different ordering.
+                guard placed.count >= batch.count * 9 / 10 else {
+                    self.status = placed.isEmpty
+                        ? "The judge did not reply — nothing changed."
+                        : "Only \(placed.count) of \(batch.count) came back placed — nothing changed."
+                    return
+                }
+                let byID = Dictionary(uniqueKeysWithValues:
+                    batch.map { (PDFRefs.normalise($0.arxivID), $0) })
+                for p in placed {
+                    guard var paper = byID[p.arxivID] else { continue }
+                    paper.appraisal = p.band
+                    paper.appraisalRank = p.rank
+                    Library.shared.save(paper)
+                }
+                self.refresh()
+                self.status = "Ranked \(placed.count) papers"
             }
         }
     }

@@ -30,6 +30,11 @@ enum SortOrder: String, CaseIterable, Identifiable {
             // otherwise — then by recency inside each band. Ungraded papers sink,
             // because an absent grade is not a low one.
             return papers.sorted { a, b in
+                // The whole-library ranking wins where it exists: it is the only
+                // signal derived from comparing papers to each other.
+                let ar = a.appraisalRank > 0 ? a.appraisalRank : Int.max
+                let br = b.appraisalRank > 0 ? b.appraisalRank : Int.max
+                if ar != br { return ar < br }
                 let l = interestRank(a), r = interestRank(b)
                 if l != r { return l < r }
                 return (a.year ?? 0, a.arxivID) > (b.year ?? 0, b.arxivID)

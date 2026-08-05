@@ -55,6 +55,7 @@ enum Commands {
         guard !targets.isEmpty else { exit(0) }
 
         var counts: [Verdict: Int] = [:]
+        var scores: [Int] = []
         for (i, paper) in targets.enumerated() {
             guard let result = Judge.appraise(paper) else {
                 print(String(format: "  %2d/%d  ??  %@ — no verdict",
@@ -64,10 +65,12 @@ enum Commands {
             var updated = paper
             updated.appraisal = result.verdict
             updated.appraisalNote = result.note
+            updated.appraisalScore = result.score
             MainActor.assumeIsolated { Library.shared.save(updated) }
             counts[result.verdict, default: 0] += 1
-            print(String(format: "  %2d/%d  %-7s %@", i + 1, targets.count,
-                         (result.verdict.label as NSString).utf8String!,
+            scores.append(result.score)
+            print(String(format: "  %2d/%d  %-7s %3d  %@", i + 1, targets.count,
+                         (result.verdict.label as NSString).utf8String!, result.score,
                          String(paper.title.isEmpty ? paper.arxivID : paper.title).prefix(52)
                             + "\n            " + result.note))
         }
@@ -76,9 +79,73 @@ enum Commands {
             .filter { $0 != .unset && (counts[$0] ?? 0) > 0 }
             .map { "\($0.label) \(counts[$0] ?? 0)" }
             .joined(separator: " · "))
+        let valid = scores.filter { $0 >= 0 }.sorted()
+        if valid.count > 1 {
+            func pct(_ q: Double) -> Int { valid[min(valid.count - 1, Int(q * Double(valid.count)))] }
+            print("scores: min \(valid[0]) · p25 \(pct(0.25)) · median \(pct(0.5))"
+                  + " · p75 \(pct(0.75)) · max \(valid[valid.count - 1])")
+        }
         // A rubric that grades everything the same has told you nothing.
         if counts.count == 1, let only = counts.keys.first {
             print("WARNING: every paper came back \(only.label) — the rubric is not discriminating.")
+        }
+        exit(0)
+    }
+
+    // MARK: - Rank
+
+    /// `--rank` — bands the library by ranking every paper against every other one,
+    /// in a single call. This is what the badges mean; the per-paper appraisal only
+    /// supplies the one-clause idea that makes the comparison possible.
+    static func rank(_ args: [String]) -> Never {
+        guard Judge.isAvailable else { print("claude CLI not found."); exit(1) }
+        MainActor.assumeIsolated { Library.shared.bootstrap() }
+        let all = MainActor.assumeIsolated { Library.shared.papers }
+        let papers = Ranker.rankable(all)
+
+        print("\(all.count) papers · \(papers.count) with an appraisal to rank")
+        if papers.count < all.count {
+            print("\(all.count - papers.count) have no one-clause idea yet — run --appraise first.")
+        }
+        guard papers.count >= 4 else { print("Too few to rank."); exit(1) }
+        if papers.count > Ranker.batchLimit {
+            print("WARNING: \(papers.count) papers exceeds the \(Ranker.batchLimit) "
+                  + "that rank well in one call; ranking the first \(Ranker.batchLimit).")
+        }
+        let batch = Array(papers.prefix(Ranker.batchLimit))
+
+        print("ranking them against each other…")
+        guard let reply = Judge.ask(Ranker.prompt(for: batch), timeout: 600) else {
+            print("The judge did not reply."); exit(1)
+        }
+        let placements = Ranker.parse(reply, known: Set(batch.map { PDFRefs.normalise($0.arxivID) }))
+        // A partial reply would silently re-band only some of the library and leave
+        // the rest carrying stale positions, which is worse than not ranking at all.
+        guard placements.count >= batch.count * 9 / 10 else {
+            print("Only \(placements.count) of \(batch.count) papers came back placed — refusing to "
+                  + "apply a partial ranking. Nothing was written.")
+            exit(1)
+        }
+
+        var counts: [Verdict: Int] = [:]
+        let byID = Dictionary(uniqueKeysWithValues: batch.map { (PDFRefs.normalise($0.arxivID), $0) })
+        for p in placements {
+            guard var paper = byID[p.arxivID] else { continue }
+            paper.appraisal = p.band
+            paper.appraisalRank = p.rank
+            MainActor.assumeIsolated { Library.shared.save(paper) }
+            counts[p.band, default: 0] += 1
+            print(String(format: "  %3d  %-7s %@", p.rank,
+                         (p.band.label as NSString).utf8String!,
+                         String((paper.title.isEmpty ? paper.arxivID : paper.title).prefix(56))
+                            + (p.reason.isEmpty ? "" : "\n              " + p.reason)))
+        }
+        print("\nbands: " + Verdict.allCases
+            .filter { $0 != .unset && (counts[$0] ?? 0) > 0 }
+            .map { "\($0.label) \(counts[$0] ?? 0)" }
+            .joined(separator: " · "))
+        if placements.count < batch.count {
+            print("\(batch.count - placements.count) papers were not placed and kept their old band.")
         }
         exit(0)
     }

@@ -311,8 +311,14 @@ enum SelfTest {
               "one starred citer (weight 3) beats two unstarred (weight 2)")
 
         // --- appraisal
-        let ap = Judge.parseAppraisal("VERDICT: GOLD\nWHY: names emergent misalignment.")
-        check("appraisal parses", ap?.verdict == .gold && ap?.note.contains("misalignment") == true)
+        let ap = Judge.parseAppraisal("SCORE: 88\nVERDICT: GOLD\nWHY: names emergent misalignment.")
+        check("appraisal parses",
+              ap?.verdict == .gold && ap?.note.contains("misalignment") == true && ap?.score == 88)
+        check("a missing score is -1, not 0",
+              Judge.parseAppraisal("VERDICT: THIN\nWHY: x")?.score == -1,
+              "0 is a real score and must not stand in for absent")
+        check("an out-of-range score is clamped",
+              Judge.parseAppraisal("SCORE: 140\nVERDICT: GOLD\nWHY: x")?.score == 100)
         check("qualified appraisal takes the head word",
               Judge.parseAppraisal("VERDICT: SOLID (leaning MIXED)\nWHY: x")?.verdict == .solid)
         check("an unrecognised grade is dropped, not defaulted",
@@ -351,6 +357,42 @@ enum SelfTest {
         check("most interesting sorts by grade, ungraded last",
               byInterest.map(\.arxivID) == ["9000.00002", "9000.00003", "9000.00001"],
               "an absent grade is not a low one")
+
+        // --- whole-library ranking
+        let quota = Ranker.targetCounts(for: 69)
+        check("band quotas account for every paper",
+              quota.reduce(0) { $0 + $1.1 } == 69,
+              quota.map { "\($0.0.label) \($0.1)" }.joined(separator: " "))
+        check("quotas leave the top band scarce",
+              (quota.first { $0.0 == .gold }?.1 ?? 0) <= 3, "a common GOLD means nothing")
+        check("odd sizes still account exactly",
+              [8, 13, 47, 101, 999].allSatisfy { n in
+                  Ranker.targetCounts(for: n).reduce(0) { $0 + $1.1 } == n
+              })
+        check("a tiny library does not pretend to four bands",
+              Ranker.targetCounts(for: 5).reduce(0) { $0 + $1.1 } == 5
+                && (Ranker.targetCounts(for: 5).first { $0.0 == .gold }?.1 ?? 0) == 0)
+
+        let known: Set<String> = ["2501.12948", "2402.03300", "2407.21783"]
+        let placed = Ranker.parse("""
+        Here is the ranking:
+        2501.12948  GOLD  redirects the agenda outright
+        9999.99999  GOLD  not in the library at all
+        2402.03300  SOLID  the algorithm everything else runs on
+        2501.12948  THIN  duplicate line, should be ignored
+        2407.21783  THIN   a model card, nothing learned
+        """, known: known)
+        check("ranking parses in order",
+              placed.map(\.arxivID) == ["2501.12948", "2402.03300", "2407.21783"])
+        check("ranks are 1-based and contiguous",
+              placed.map(\.rank) == [1, 2, 3],
+              "a stray preamble line must not shift every rank")
+        check("unknown ids are dropped", !placed.contains { $0.arxivID == "9999.99999" })
+        check("a repeated id is not ranked twice",
+              placed.filter { $0.arxivID == "2501.12948" }.count == 1)
+        check("bands and comparative reasons survive",
+              placed[0].band == .gold && placed[2].band == .thin
+                && placed[2].reason.contains("nothing learned"))
 
         let parsed = Recommender.parseVerdict("VERDICT: ESSENTIAL\nWHY: introduces GRPO.")
         check("judge reply parses", parsed.verdict == "ESSENTIAL" && parsed.reason.contains("GRPO"))
