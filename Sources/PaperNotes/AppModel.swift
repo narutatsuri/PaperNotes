@@ -11,6 +11,13 @@ enum Prefs {
         set { d.set(newValue, forKey: "pushEnabled") }
     }
 
+    /// How far back the arXiv scan looks, in days. Short by default because the
+    /// point of that source is work nothing else can reach yet.
+    static var freshWindowDays: Int {
+        get { d.object(forKey: "freshWindowDays") == nil ? 21 : d.integer(forKey: "freshWindowDays") }
+        set { d.set(max(1, min(120, newValue)), forKey: "freshWindowDays") }
+    }
+
     /// On by default — the appraisal is the thing that makes a growing library
     /// navigable without reading all of it twice. Off is one menu item away for
     /// anyone who would rather not spend a `claude` call per paper.
@@ -332,49 +339,82 @@ final class AppModel {
     /// window opens. Judging is twelve `claude` invocations and minutes of waiting;
     /// spending that because a window was opened is not a decision the app gets to
     /// make on its own.
-    func loadRecommendations(limit: Int = 12) {
+    func loadRecommendations(limit: Int = 12, fresh: Bool = false) {
         guard !isRecommending else { return }
         isRecommending = true
         recommendations = []
         let library = papers
+        let days = Prefs.freshWindowDays
         Task.detached {
-            // Authors first: their work is the part that cannot be found any other
-            // way, so it gets its share of the list rather than the leftovers.
+            func note(_ s: String) async { await MainActor.run { self.recommendProgress = s } }
+
+            // 1. Followed authors.
             var found: [(name: String, papers: [TrustedAuthors.Paper])] = []
             let names = TrustedAuthors.names()
             for (i, name) in names.enumerated() {
-                await MainActor.run {
-                    self.recommendProgress = "Checking \(name) — \(i + 1) of \(names.count)…"
-                }
+                await note("Checking \(name) — \(i + 1) of \(names.count)…")
                 found.append((name, await TrustedAuthors.recent(by: name)))
             }
             let fromAuthors = Recommender.authorCandidates(from: library, found: found)
-            let authorShare = min(fromAuthors.count, max(1, limit / 3))
-            let cited = Recommender.candidates(from: library)
-                .filter { c in !fromAuthors.contains { $0.arxivID == c.arxivID } }
 
-            var candidates = Array(fromAuthors.prefix(authorShare))
-                + Array(cited.prefix(limit - authorShare))
+            // 2. Papers like the ones you rated highest. Seeded from the top of
+            //    the ranking plus anything starred — the sharp end of the
+            //    library, not its average.
+            await note("Finding papers like the ones you rated highest…")
+            let seeds = (library.filter(\.starred).map(\.arxivID)
+                + library.filter { $0.appraisalRank > 0 }
+                    .sorted { $0.appraisalRank < $1.appraisalRank }
+                    .prefix(15).map(\.arxivID))
+            let fromSimilar = Recommender.similarCandidates(
+                from: library,
+                found: await SemanticScholar.recommendations(seedIDs: Array(Set(seeds))))
+
+            // 3. Brand new on arXiv, shortlisted locally against the library's
+            //    vocabulary before anything expensive runs.
+            var feed: [FeedPaper] = []
+            let categories = ArxivFeed.categories()
+            for (i, cat) in categories.enumerated() {
+                await note("Scanning \(cat) — last \(days) days (\(i + 1) of \(categories.count))…")
+                feed += await ArxivFeed.recent(category: cat, days: days, useCache: !fresh)
+            }
+            // The background corpus is the feed itself: the population the
+            // candidates are drawn from is exactly the right thing to measure
+            // "how distinctive is this term" against.
+            let vocabulary = Vocabulary.build(from: library, background: feed)
+            let fromFresh = Recommender.freshCandidates(
+                from: library, found: feed, vocabulary: vocabulary)
+
+            // 4. What your bibliographies keep pointing at.
+            let fromCited = Recommender.candidates(from: library)
+
+            var candidates = Recommender.merge([
+                (.fresh, fromFresh), (.similar, fromSimilar),
+                (.author(""), fromAuthors), (.cited, fromCited),
+            ], limit: limit)
+
+            // Fill in what the feeds did not carry. Author and cited candidates
+            // arrive without dates, and the date is what the ordering turns on.
             let total = candidates.count
             for i in candidates.indices {
-                await MainActor.run { self.recommendProgress = "Looking up \(i + 1) of \(total)…" }
-                // Author candidates already carry title and authors from the same
-                // arXiv API; only the citation count is missing.
+                guard candidates[i].title.isEmpty || candidates[i].published == nil else { continue }
+                await note("Looking up \(i + 1) of \(total)…")
                 if let m = await Metadata.fetch(arxivID: candidates[i].arxivID) {
                     if candidates[i].title.isEmpty { candidates[i].title = m.title }
                     if candidates[i].authors.isEmpty { candidates[i].authors = m.authors }
                     candidates[i].year = candidates[i].year ?? m.year
                     candidates[i].citations = m.citations
+                    candidates[i].published = candidates[i].published ?? m.published
                 }
             }
-            let final = candidates
+            let final = Recommender.merge([(.fresh, candidates)], limit: limit)
             await MainActor.run {
                 self.recommendations = final
                 self.isRecommending = false
                 self.recommendProgress = ""
+                let fresh = final.filter { ($0.ageInDays ?? 999) <= 31 }.count
                 self.status = final.isEmpty
-                    ? "No candidates — no unread work is cited by three or more of your papers."
-                    : "\(final.count) candidates ranked by how often your library cites them"
+                    ? "Nothing to suggest — try widening the arXiv window or adding authors."
+                    : "\(final.count) suggestions · \(fresh) from the last month"
             }
         }
     }

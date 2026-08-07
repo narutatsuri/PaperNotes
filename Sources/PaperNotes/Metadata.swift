@@ -17,6 +17,9 @@ enum Metadata {
         var year: Int?
         var venue: String
         var citations: Int
+        /// The submission date. The recommender orders by recency, so a missing
+        /// date is not cosmetic — it silently pushes a paper down the list.
+        var published: Date?
     }
 
     static func fetch(arxivID: String) async -> Result? {
@@ -79,10 +82,18 @@ enum Metadata {
             authors.append(String(rest[open.upperBound..<close.lowerBound]))
             rest = rest[close.upperBound...]
         }
-        let year = between(entry, "<published>", "-").flatMap { Int($0.prefix(4)) }
+        let stampText = between(entry, "<published>", "</published>")
+        let year = stampText.flatMap { Int($0.prefix(4)) }
         return Result(title: decode(title), authors: Array(authors.prefix(12)),
-                      year: year, venue: "arXiv", citations: 0)
+                      year: year, venue: "arXiv", citations: 0,
+                      published: stampText.flatMap(iso.date(from:)))
     }
+
+    private static let iso: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime]
+        return f
+    }()
 
     private static func between(_ s: String, _ open: String, _ close: String) -> String? {
         guard let a = s.range(of: open), let b = s.range(of: close, range: a.upperBound..<s.endIndex)
@@ -154,6 +165,8 @@ enum Metadata {
         return Result(title: title, authors: Array(authors.prefix(12)),
                       year: json["publication_year"] as? Int,
                       venue: venue ?? "arXiv",
-                      citations: json["cited_by_count"] as? Int ?? 0)
+                      citations: json["cited_by_count"] as? Int ?? 0,
+                      published: (json["publication_date"] as? String)
+                          .flatMap(SemanticScholar.day))
     }
 }

@@ -358,6 +358,114 @@ enum SelfTest {
               byInterest.map(\.arxivID) == ["9000.00002", "9000.00003", "9000.00001"],
               "an absent grade is not a low one")
 
+        // --- recency, which is the thing the ordering turns on
+        func daysAgo(_ n: Double) -> Date { Date().addingTimeInterval(-n * 86_400) }
+        check("this week outranks last year at equal relevance",
+              Recommender.recencyWeight(daysAgo(3)) > Recommender.recencyWeight(daysAgo(400)) * 8,
+              "a year-old paper has usually reached you some other way")
+        check("recency decays monotonically",
+              [1.0, 20, 60, 120, 300, 900].map(daysAgo).map(Recommender.recencyWeight)
+                == [1.0, 20, 60, 120, 300, 900].map(daysAgo).map(Recommender.recencyWeight)
+                    .sorted(by: >))
+        check("an unknown date is discounted, not dropped",
+              Recommender.recencyWeight(nil) > 0 && Recommender.recencyWeight(nil) < 0.5,
+              "no date is not the same as no relevance")
+        check("age reads in human units",
+              { var c = Recommender.Candidate(arxivID: "1", weight: 1)
+                c.published = daysAgo(3); return c.ageLabel }() == "3 days ago")
+
+        // --- the library's own vocabulary, which shortlists the arXiv firehose
+        func titled(_ t: String, note: String = "") -> Paper {
+            var p = Paper(arxivID: "9\(abs(t.hashValue % 100000)).00001")
+            p.title = t
+            p.body = note.isEmpty ? Paper.template : Paper.template + "\n" + note
+            return p
+        }
+        let agenda = [
+            titled("Emergent misalignment from reward hacking in production"),
+            titled("Monitoring reasoning models for misbehavior"),
+            titled("Chain-of-thought monitorability is fragile"),
+            titled("Subliminal learning transmits traits through distillation"),
+            titled("Reward hacking generalizes to emergent misalignment"),
+            titled("Photonic lattice fabrication at scale"),
+        ]
+        // The flaw that let a ternary-quantization paper onto a list about reward
+        // hacking: "learning" appears in more of the library than "misalignment"
+        // does, so counting alone ranks the generic term higher.
+        let genericVsRare = [
+            titled("Emergent misalignment from reward hacking"),
+            titled("Emergent misalignment in production training"),
+            titled("Misalignment and learning dynamics"),
+            titled("Subliminal learning through distillation"),
+            titled("Curriculum learning for reasoning"),
+            titled("Learning to verify with process rewards"),
+        ]
+        let background = (1...60).map { i in
+            FeedPaper(arxivID: "8000.\(i)",
+                      title: "Efficient learning for language models \(i)",
+                      abstract: "We study learning and training for language models at scale.")
+        }
+        let naive = Vocabulary.build(from: genericVsRare)
+        let idf = Vocabulary.build(from: genericVsRare, background: background)
+        check("counting alone ranks the generic term at least as high",
+              naive.weights["learning", default: 0] >= naive.weights["misalignment", default: 0],
+              "learning \(naive.weights["learning"] ?? 0) vs misalignment \(naive.weights["misalignment"] ?? 0)")
+        check("weighting by rarity flips it",
+              idf.weights["misalignment", default: 0] > idf.weights["learning", default: 0],
+              "learning is in every paper in the background corpus; misalignment in none")
+        check("no background corpus degrades gracefully rather than scoring zero",
+              !naive.weights.isEmpty && naive.score(title: "Emergent misalignment", abstract: "") > 0)
+        check("Claude's appraisal prose is not your vocabulary",
+              Vocabulary.build(from: [{
+                  var p = Paper(arxivID: "7000.00001")
+                  p.title = "Photonics"
+                  p.appraisalNote = "This reframes the problem genuinely well."
+                  return p
+              }()]).weights["reframes"] == nil,
+              "\"reframes\" and \"genuinely\" were top library terms, from the judge")
+
+        let vocab = Vocabulary.build(from: agenda, background: background)
+        let onTopic = vocab.score(
+            title: "Emergent misalignment under reward hacking, revisited",
+            abstract: "We study misalignment arising from reward hacking in reasoning models.")
+        let offTopic = vocab.score(
+            title: "A PAC bound for agnostic learning",
+            abstract: "We prove an optimal agnostic PAC algorithm for finite hypothesis classes.")
+        check("a paper on your topics scores above one that is not",
+              onTopic > offTopic * 3, "\(onTopic) vs \(offTopic)")
+        check("one paper does not make a term the library cares about",
+              vocab.score(title: "Photonic lattice interference", abstract: "") < onTopic / 2,
+              "photonic appears once in six papers")
+        check("scores stay in range",
+              (0...1).contains(onTopic) && (0...1).contains(offTopic))
+        check("an empty library scores nothing rather than crashing",
+              Vocabulary.build(from: []).score(title: "anything", abstract: "") == 0)
+
+        // --- merging the sources
+        func cand(_ id: String, _ src: Recommender.Source, _ w: Double, days: Double) -> Recommender.Candidate {
+            var c = Recommender.Candidate(arxivID: id, weight: w)
+            c.source = src
+            c.published = daysAgo(days)
+            return c
+        }
+        let merged = Recommender.merge([
+            (.fresh, [cand("1000.00001", .fresh, 0.5, days: 2),
+                      cand("1000.00002", .fresh, 0.4, days: 5)]),
+            (.similar, [cand("1000.00003", .similar, 1, days: 40)]),
+            (.author(""), [cand("1000.00004", .author("X"), 20, days: 90)]),
+            (.cited, [cand("1000.00005", .cited, 25, days: 900)]),
+        ], limit: 8)
+        check("every source is represented, none crowds the others out",
+              Set(merged.map(\.arxivID)).count == 5,
+              "a single ranking would let the citation source win on raw weight")
+        check("the newest paper leads the list",
+              merged.first?.arxivID == "1000.00001")
+        check("the year-old paper sinks despite the highest raw weight",
+              merged.last?.arxivID == "1000.00005",
+              "weight 25 against weight 0.5, and recency still wins")
+        check("nothing is duplicated across sources",
+              merged.count == Set(merged.map(\.arxivID)).count)
+
         // --- sidebar search
         func searchable(_ id: String, _ title: String, authors: [String] = [],
                         body: String = "", appraisal: String = "") -> Paper {

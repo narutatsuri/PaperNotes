@@ -228,32 +228,56 @@ enum Commands {
         let library = MainActor.assumeIsolated { Library.shared.papers }
         guard !library.isEmpty else { print("Library is empty."); exit(1) }
 
-        // Two sources. Following authors is the only one that can reach work newer
-        // than the library, since nothing in it cites a paper from last month.
-        let names = TrustedAuthors.names()
-        var found: [(name: String, papers: [TrustedAuthors.Paper])] = []
-        for name in names {
+        // Four sources, each answering a different question. Measured on this
+        // library, the two original ones could reach only 13 of 64 papers.
+        let days = Prefs.freshWindowDays
+        func sync<T>(_ work: @escaping @Sendable () async -> T) -> T {
             let done = DispatchSemaphore(value: 0)
-            var papers: [TrustedAuthors.Paper] = []
-            Task.detached { papers = await TrustedAuthors.recent(by: name); done.signal() }
-            _ = done.wait(timeout: .now() + 60)
-            print("  \(name): \(papers.count) recent papers on arXiv")
+            var out: T!
+            Task.detached { out = await work(); done.signal() }
+            _ = done.wait(timeout: .now() + 600)
+            return out
+        }
+
+        var found: [(name: String, papers: [TrustedAuthors.Paper])] = []
+        for name in TrustedAuthors.names() {
+            let papers = sync { await TrustedAuthors.recent(by: name) }
+            print("  \(name): \(papers.count) recent on arXiv")
             found.append((name, papers))
         }
         let fromAuthors = Recommender.authorCandidates(from: library, found: found)
-        let cited = Recommender.candidates(from: library)
-            .filter { c in !fromAuthors.contains { $0.arxivID == c.arxivID } }
 
+        let seeds = Array(Set(library.filter(\.starred).map(\.arxivID)
+            + library.filter { $0.appraisalRank > 0 }
+                .sorted { $0.appraisalRank < $1.appraisalRank }
+                .prefix(15).map(\.arxivID)))
+        let similarFeed = sync { await SemanticScholar.recommendations(seedIDs: seeds) }
+        let fromSimilar = Recommender.similarCandidates(from: library, found: similarFeed)
+        print("  semantic scholar: \(similarFeed.count) returned, \(fromSimilar.count) new")
+
+        var feed: [FeedPaper] = []
+        for cat in ArxivFeed.categories() {
+            let batch = sync { await ArxivFeed.recent(category: cat, days: days) }
+            print("  \(cat): \(batch.count) posted in the last \(days) days")
+            feed += batch
+        }
+        let vocabulary = Vocabulary.build(from: library, background: feed)
+        let fromFresh = Recommender.freshCandidates(from: library, found: feed,
+                                                    vocabulary: vocabulary)
+        print("  scored against your vocabulary: \(fromFresh.count) above the floor")
+
+        let cited = Recommender.candidates(from: library)
         let starred = library.filter(\.starred).count
-        print("\(library.count) papers (\(starred) starred) · \(fromAuthors.count) unread from "
-              + "\(names.count) trusted author(s) · \(cited.count) cited by 3+ of them")
-        guard !fromAuthors.isEmpty || !cited.isEmpty else {
-            print("Nothing to recommend yet — import more papers first.")
+        print("\n\(library.count) papers (\(starred) starred) · \(cited.count) cited by 3+")
+
+        var candidates = Recommender.merge([
+            (.fresh, fromFresh), (.similar, fromSimilar),
+            (.author(""), fromAuthors), (.cited, cited),
+        ], limit: limit)
+        guard !candidates.isEmpty else {
+            print("Nothing to recommend yet.")
             exit(0)
         }
-        let authorShare = min(fromAuthors.count, max(1, limit / 3))
-        var candidates = Array(fromAuthors.prefix(authorShare))
-            + Array(cited.prefix(limit - authorShare))
 
         print("\nfetching metadata…")
         for i in candidates.indices {
@@ -265,6 +289,7 @@ enum Commands {
             if let m = meta {
                 if candidates[i].title.isEmpty { candidates[i].title = m.title }
                 if candidates[i].authors.isEmpty { candidates[i].authors = m.authors }
+                candidates[i].published = candidates[i].published ?? m.published
                 candidates[i].year = candidates[i].year ?? m.year
                 candidates[i].citations = m.citations
             }
@@ -283,7 +308,9 @@ enum Commands {
                 let parsed = Recommender.parseVerdict(reply)
                 candidates[i].verdict = parsed.verdict
                 candidates[i].reason = parsed.reason
-                print("  \(parsed.verdict.padding(toLength: 9, withPad: " ", startingAt: 0)) \(candidates[i].title.prefix(52))")
+                print("  \(parsed.verdict.padding(toLength: 9, withPad: " ", startingAt: 0)) "
+                      + "\(candidates[i].ageLabel.padding(toLength: 13, withPad: " ", startingAt: 0)) "
+                      + "\(candidates[i].title.prefix(46))")
             }
             candidates.sort {
                 let l = Recommender.ranking[$0.verdict] ?? 3, r = Recommender.ranking[$1.verdict] ?? 3

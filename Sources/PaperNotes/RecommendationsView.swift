@@ -39,18 +39,28 @@ struct RecommendationsView: View {
         HStack(alignment: .firstTextBaseline) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Recommended reading").font(.system(size: 15, weight: .semibold))
-                Text("New work by the people you follow, and papers your library keeps citing."
+                Text("New on arXiv, papers like the ones you rated highest, work by people you follow, and what your library keeps citing."
                      + (model.papers.contains(where: \.starred)
                         ? " Starred papers count treble."
                         : " Star papers to weight them treble."))
                     .font(.system(size: 10)).foregroundStyle(.secondary)
             }
             Spacer()
+            Picker("", selection: Binding(
+                get: { Prefs.freshWindowDays },
+                set: { Prefs.freshWindowDays = $0; model.loadRecommendations(fresh: true) })) {
+                Text("Past week").tag(7)
+                Text("Past 3 weeks").tag(21)
+                Text("Past 2 months").tag(60)
+            }
+            .pickerStyle(.menu).controlSize(.small).labelsHidden()
+            .disabled(model.isRecommending)
+            .help("How far back the arXiv scan looks for brand-new papers")
             Button("Authors…") { model.editTrustedAuthors() }
                 .controlSize(.small)
                 .help("Edit the list of people whose new work you want to hear about")
             Button {
-                model.loadRecommendations()
+                model.loadRecommendations(fresh: true)
             } label: { Label("Refresh", systemImage: "arrow.clockwise") }
                 .controlSize(.small)
                 .disabled(model.isRecommending)
@@ -135,12 +145,24 @@ struct RecommendationsView: View {
                         Text(c.authors.prefix(3).joined(separator: ", ")
                              + (c.authors.count > 3 ? " et al." : "")).lineLimit(1)
                     }
-                    if let y = c.year { Text(String(y)) }
-                    if case .author(let name) = c.source {
+                    if !c.ageLabel.isEmpty {
+                        // Age leads, because it is the thing being optimised for.
+                        Text(c.ageLabel)
+                            .fontWeight(.semibold)
+                            .foregroundStyle((c.ageInDays ?? 999) <= 31
+                                             ? Color(hex: 0x0CA30C) : Color.secondary)
+                    } else if let y = c.year { Text(String(y)) }
+                    switch c.source {
+                    case .author(let name):
                         Label(name, systemImage: "person.fill.checkmark")
-                            .fontWeight(.medium)
-                            .foregroundStyle(Color(hex: 0x2A78D6))
-                    } else {
+                            .fontWeight(.medium).foregroundStyle(Color(hex: 0x2A78D6))
+                    case .fresh:
+                        Label("new on arXiv", systemImage: "sparkle")
+                            .fontWeight(.medium).foregroundStyle(Color(hex: 0x0CA30C))
+                    case .similar:
+                        Label("like your top papers", systemImage: "wand.and.stars")
+                            .fontWeight(.medium).foregroundStyle(Color(hex: 0x7A5AF8))
+                    case .cited:
                         Text("cited by \(c.citedByYours.count) of yours").fontWeight(.medium)
                     }
                     if c.citations > 0 { Text("· \(c.citations) citations") }
