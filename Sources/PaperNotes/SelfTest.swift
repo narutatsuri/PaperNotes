@@ -358,6 +358,68 @@ enum SelfTest {
               byInterest.map(\.arxivID) == ["9000.00002", "9000.00003", "9000.00001"],
               "an absent grade is not a low one")
 
+        // --- sidebar search
+        func searchable(_ id: String, _ title: String, authors: [String] = [],
+                        body: String = "", appraisal: String = "") -> Paper {
+            var p = Paper(arxivID: id)
+            p.title = title
+            p.authors = authors
+            p.appraisalNote = appraisal
+            p.body = body.isEmpty ? Paper.template : Paper.template + "\n" + body
+            return p
+        }
+        let shelf = [
+            searchable("2507.14805", "Subliminal Learning: Language models transmit traits",
+                       authors: ["Alex Cloud", "Owain Evans"]),
+            searchable("2506.01926", "Steganographic chain-of-thought under process supervision",
+                       authors: ["Joey Skaf"],
+                       body: "The encoding survives filtering, which is the surprising part."),
+            searchable("2604.25891", "Conditional misalignment",
+                       authors: ["Jan Dubiński"],
+                       appraisal: "Interventions merely gate misalignment behind training cues."),
+            searchable("1234.56789", "Something unrelated about photonics")
+        ]
+
+        check("a title match wins over a body match",
+              Search.matches("subliminal", in: shelf).first?.paper.arxivID == "2507.14805")
+        check("your own note is searchable",
+              Search.matches("surprising", in: shelf).map(\.paper.arxivID) == ["2506.01926"],
+              "the whole reason to have search in a reading tool")
+        check("a note hit is labelled as one",
+              Search.matches("surprising", in: shelf).first?.field == .note)
+        check("a note hit carries a snippet",
+              Search.matches("surprising", in: shelf).first?.snippet.contains("surprising") == true)
+        check("the appraisal is searchable and labelled",
+              Search.matches("gate", in: shelf).first?.field == .appraisal)
+        check("authors match",
+              Search.matches("evans", in: shelf).map(\.paper.arxivID) == ["2507.14805"])
+        check("accents fold",
+              Search.matches("dubinski", in: shelf).map(\.paper.arxivID) == ["2604.25891"],
+              "nobody types Dubiński")
+        check("arXiv ids match", !Search.matches("2506.01926", in: shelf).isEmpty)
+        check("two tokens narrow rather than widen",
+              Search.matches("steganographic filtering", in: shelf).count == 1
+                && Search.matches("steganographic photonics", in: shelf).isEmpty,
+              "every token must land somewhere on the same paper")
+        check("tokens may land in different fields",
+              Search.matches("skaf filtering", in: shelf).count == 1,
+              "author in one field, note in another")
+        check("an empty query matches nothing",
+              Search.matches("   ", in: shelf).isEmpty,
+              "rather than returning the whole library as 62 hits")
+        check("no match is no hit", Search.matches("quasicrystal", in: shelf).isEmpty)
+        check("a partial word still completes",
+              Search.matches("stegan", in: shelf).map(\.paper.arxivID) == ["2506.01926"],
+              "typing half a word should find it")
+        check("but a token does not match mid-word",
+              Search.matches("raits", in: shelf).isEmpty,
+              "searching an author surname like Tan otherwise matches \"important\"")
+        check("template scaffolding is not searchable",
+              Search.matches("as you'd tell a colleague", in: shelf).isEmpty,
+              "the prompts are furniture, not your writing")
+        check("a snippet never includes the comment prompts",
+              !(Search.matches("surprising", in: shelf).first?.snippet.contains("<!--") ?? true))
+
         // --- reading queue
         func lib(_ spec: [(String, Int)]) -> [Paper] {
             spec.map { var p = Paper(arxivID: $0.0); p.queuePosition = $0.1; return p }

@@ -31,6 +31,24 @@ enum Commands {
         exit(failures == 0 ? 0 : 1)
     }
 
+    // MARK: - Search
+
+    /// `--search <terms>` runs the same matcher the sidebar uses, so what the
+    /// field returns can be checked against the real library rather than fixtures.
+    static func search(_ args: [String]) -> Never {
+        guard !args.isEmpty else { print("usage: --search <terms>"); exit(1) }
+        MainActor.assumeIsolated { Library.shared.bootstrap() }
+        let library = MainActor.assumeIsolated { Library.shared.papers }
+        let hits = Search.matches(args.joined(separator: " "), in: library)
+        print("\(hits.count) of \(library.count) papers match \"\(args.joined(separator: " "))\"")
+        for h in hits.prefix(12) {
+            let where_ = h.field.label.isEmpty ? "" : "  (\(h.field.label))"
+            print("  \(h.paper.arxivID)  \(h.paper.title.prefix(58))\(where_)")
+            if !h.snippet.isEmpty { print("      \(h.snippet.prefix(110))") }
+        }
+        exit(0)
+    }
+
     // MARK: - Queue
 
     /// `--queue` lists what is up next; `--queue <id>…` puts them at the front,

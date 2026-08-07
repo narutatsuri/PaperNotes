@@ -137,6 +137,16 @@ struct Paper: Identifiable, Equatable {
 
     var confusions: String { section("What I didn't understand") }
 
+    /// The note with its scaffolding removed — headings and the template's own
+    /// comment prompts are furniture, not your writing. Searching the raw body
+    /// means every paper in the library matches "as you'd tell a colleague".
+    var prose: String {
+        body.components(separatedBy: "\n")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty && !$0.hasPrefix("#") && !$0.hasPrefix("<!--") }
+            .joined(separator: "\n")
+    }
+
     /// What you asked yourself while reading, for the grader to answer.
     ///
     /// The whole "What I didn't understand" section counts, punctuation or not —

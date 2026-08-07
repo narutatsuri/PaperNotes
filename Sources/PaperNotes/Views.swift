@@ -85,6 +85,7 @@ struct ContentView: View {
     /// The sidebar's selection. Multi-select so the queue action can take several
     /// papers at once; the editor still follows whichever one is the anchor.
     @State private var selection: Set<String> = []
+    @State private var query = ""
 
     /// The selection in the order the list shows it, so queuing three papers
     /// reads them top-to-bottom rather than in Set order — which is arbitrary and
@@ -149,6 +150,8 @@ struct ContentView: View {
         // Single-line title, no subtitle: a subtitle makes the macOS title bar two
         // lines tall without the panes' safe area following.
         .navigationTitle("Paper Notes")
+        .searchable(text: $query, placement: .sidebar,
+                    prompt: "Title, author, id, or anything you wrote")
         .toolbar {
             ToolbarItem(placement: .navigation) {
                 Button { model.showingAdd = true } label: { Label("Add paper", systemImage: "plus") }
@@ -182,7 +185,32 @@ struct ContentView: View {
                 .controlSize(.small)
                 .labelsHidden()
             }
-            if !model.upNext.isEmpty {
+            if !query.isEmpty {
+                let hits = Search.matches(query, in: model.papers)
+                Section(hits.isEmpty ? "No matches" : "\(hits.count) match\(hits.count == 1 ? "" : "es")") {
+                    ForEach(hits, id: \.paper.arxivID) { hit in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(hit.paper.title.isEmpty ? hit.paper.arxivID : hit.paper.title)
+                                .font(.system(size: 12)).lineLimit(2)
+                            if !hit.snippet.isEmpty {
+                                Text(hit.snippet)
+                                    .font(.system(size: 10)).foregroundStyle(.secondary)
+                                    .lineLimit(2)
+                            }
+                            HStack(spacing: 6) {
+                                Text(hit.paper.arxivID).font(.system(size: 9).monospaced())
+                                if !hit.field.label.isEmpty {
+                                    Text(hit.field.label).font(.system(size: 9))
+                                }
+                            }
+                            .foregroundStyle(.tertiary)
+                        }
+                        .padding(.vertical, 1)
+                        .tag(hit.paper.arxivID)
+                        .contextMenu { rowMenu(hit.paper) }
+                    }
+                }
+            } else if !model.upNext.isEmpty {
                 Section("Up next · \(model.upNext.count)") {
                     ForEach(model.upNext) { p in
                         HStack(spacing: 7) {
@@ -204,6 +232,7 @@ struct ContentView: View {
                     }
                 }
             }
+            if query.isEmpty {
             Section("Read · \(model.papers.filter(\.isSubstantive).count) of \(model.papers.count)") {
                 ForEach(model.papers) { p in
                     VStack(alignment: .leading, spacing: 2) {
@@ -240,37 +269,39 @@ struct ContentView: View {
                     }
                     .padding(.vertical, 2)
                     .tag(p.arxivID)
-                    .contextMenu {
-                        // Acts on the whole selection when this row is part of it,
-                        // so right-clicking one of five selected papers queues all
-                        // five rather than silently just the one under the cursor.
-                        let targets = selection.contains(p.arxivID)
-                            ? orderedSelection() : [p.arxivID]
-                        if p.isQueued {
-                            Button("Remove from queue") { model.unqueue(targets) }
-                        } else {
-                            Button(targets.count > 1
-                                   ? "Read these \(targets.count) next" : "Read next") {
-                                model.queue(targets)
-                            }
-                            Button("Add to end of queue") { model.queue(targets, atFront: false) }
-                        }
-                        Divider()
-                        Button(p.starred ? "Remove star" : "Star this paper") {
-                            model.toggleStar(p)
-                        }
-                        if !p.pdfPath.isEmpty {
-                            Button("Open PDF") { model.startReading(p) }
-                        }
-                        Divider()
-                        // Destructive, and it takes the stored PDF with it, so it
-                        // asks first rather than relying on undo that does not exist.
-                        Button("Delete…", role: .destructive) { model.confirmDelete = p }
-                    }
+                    .contextMenu { rowMenu(p) }
                 }
+            }
             }
         }
         .frame(minWidth: 250)
+    }
+
+    /// Shared by the library list and the search results, so an action available
+    /// on a paper does not depend on how you found it.
+    @ViewBuilder
+    private func rowMenu(_ p: Paper) -> some View {
+        // Acts on the whole selection when this row is part of it, so
+        // right-clicking one of five selected papers queues all five rather than
+        // silently just the one under the cursor.
+        let targets = selection.contains(p.arxivID) ? orderedSelection() : [p.arxivID]
+        if p.isQueued {
+            Button("Remove from queue") { model.unqueue(targets) }
+        } else {
+            Button(targets.count > 1 ? "Read these \(targets.count) next" : "Read next") {
+                model.queue(targets)
+            }
+            Button("Add to end of queue") { model.queue(targets, atFront: false) }
+        }
+        Divider()
+        Button(p.starred ? "Remove star" : "Star this paper") { model.toggleStar(p) }
+        if !p.pdfPath.isEmpty {
+            Button("Open PDF") { model.startReading(p) }
+        }
+        Divider()
+        // Destructive, and it takes the stored PDF with it, so it asks first
+        // rather than relying on undo that does not exist.
+        Button("Delete…", role: .destructive) { model.confirmDelete = p }
     }
 
     private var placeholder: some View {
