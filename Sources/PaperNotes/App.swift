@@ -8,6 +8,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.servicesProvider = ServiceProvider()
         NSUpdateDynamicServices()
         if ProcessInfo.processInfo.environment["PN_DUMP"] == "1" { Diagnose.scheduleDump() }
+        if ProcessInfo.processInfo.environment["PN_WINDOWS"] == "1" { Diagnose.scheduleWindowDump() }
     }
 
     /// Finder's "Open With → Paper Notes", and files opened via `open -a`.
@@ -19,13 +20,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
-    /// Returning `true` here means "handled — skip the default", and the default is
-    /// *creating the window*. Implementing it naively suppressed the window entirely
-    /// at launch, since NSApp.windows is empty at that point. Only claim to have
-    /// handled it when a window was actually shown.
+    /// The notes window specifically — not "the first window that can become
+    /// main", which was the bug. Graph and What-to-Read-Next can both become
+    /// main, so with either of them open a Dock click raised one of those and
+    /// reported the reopen as handled, and the notes window never came forward.
+    static func mainWindow() -> NSWindow? {
+        // SwiftUI stamps the scene id into the window identifier.
+        if let byID = NSApp.windows.first(where: {
+            $0.identifier?.rawValue.contains(WindowID.main) == true
+        }) { return byID }
+        // Fall back to the title, and exclude the two auxiliary scenes by name
+        // rather than trusting ordering.
+        return NSApp.windows.first {
+            $0.canBecomeMain && $0.title != "Citation Graph" && $0.title != "What to Read Next"
+        }
+    }
+
+    /// Returning `true` means "handled — skip the default", and the default is
+    /// SwiftUI restoring a closed scene. So only claim to have handled it when a
+    /// window was actually brought forward; otherwise fall through and let
+    /// SwiftUI re-create the scene, which NSWindow APIs cannot do.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        guard !flag, let window = NSApp.windows.first(where: { $0.canBecomeMain }) else { return false }
+        guard let window = Self.mainWindow() else { return false }
+        // A minimised window ignores makeKeyAndOrderFront. Returning true after
+        // that call left the app looking dead on a Dock click, which is the other
+        // half of "sometimes it doesn't appear".
+        if window.isMiniaturized { window.deminiaturize(nil) }
         window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
         return true
     }
 }

@@ -7,6 +7,79 @@ import AppKit
 /// sits above the content view's bounds, that is content pushed off the top, measured
 /// rather than guessed at.
 enum Diagnose {
+    /// PN_WINDOWS=1 prints the window inventory the reopen handler sees. Added
+    /// because "clicking the Dock icon sometimes does nothing" is a claim about
+    /// which NSWindow that handler picks, and guessing at it is how the handler
+    /// got written wrong in the first place.
+    static func scheduleWindowDump() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+            print("NSApp.windows — \(NSApp.windows.count)")
+            for w in NSApp.windows {
+                print("  id=\(w.identifier?.rawValue ?? "nil")"
+                      + "  title=\(w.title.isEmpty ? "(none)" : w.title)"
+                      + "  canBecomeMain=\(w.canBecomeMain)"
+                      + "  visible=\(w.isVisible)  mini=\(w.isMiniaturized)"
+                      + "  class=\(type(of: w))")
+            }
+            print("\nreopen handler would pick: "
+                  + (AppDelegate.mainWindow().map {
+                        "id=\($0.identifier?.rawValue ?? "nil") title=\($0.title)"
+                     } ?? "nothing — falls through to SwiftUI's own restore"))
+            // Open the graph window through its own menu item, then compare what
+            // the old selector picks against what the new one does. This is the
+            // actual hypothesis: both auxiliary scenes can become main.
+            func item(_ title: String) -> NSMenuItem? {
+                for top in NSApp.mainMenu?.items ?? [] {
+                    if let hit = top.submenu?.items.first(where: { $0.title == title }) { return hit }
+                }
+                return nil
+            }
+            guard let graph = item("Citation Graph") else {
+                print("no Citation Graph menu item — cannot test"); exit(1)
+            }
+            _ = graph.menu?.performActionForItem(at: graph.menu!.index(of: graph))
+
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                print("\nwith the graph window open — \(NSApp.windows.count) windows")
+                for w in NSApp.windows where w.isVisible {
+                    print("  id=\(w.identifier?.rawValue ?? "nil")  title=\(w.title)"
+                          + "  canBecomeMain=\(w.canBecomeMain)")
+                }
+                let oldPick = NSApp.windows.first(where: { $0.canBecomeMain })
+                print("\nold selector picks: \(oldPick?.title ?? "nothing")"
+                      + "  (id=\(oldPick?.identifier?.rawValue ?? "nil"))")
+                print("new selector picks: \(AppDelegate.mainWindow()?.title ?? "nothing")"
+                      + "  (id=\(AppDelegate.mainWindow()?.identifier?.rawValue ?? "nil"))")
+
+                // Now close the notes window and leave the graph up — the state a
+                // Dock click has to recover from.
+                AppDelegate.mainWindow()?.close()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                    print("\nnotes window closed — \(NSApp.windows.filter(\.isVisible).count) visible")
+                    let old2 = NSApp.windows.first(where: { $0.canBecomeMain })
+                    print("old selector picks: \(old2?.title ?? "nothing")"
+                          + "  -> handled=\(old2 != nil), so SwiftUI never restores the notes window")
+                    let new2 = AppDelegate.mainWindow()
+                    print("new selector picks: \(new2?.title ?? "nothing")"
+                          + "  visible=\(new2?.isVisible ?? false)")
+                    // Run the new handler for real and see whether the notes
+                    // window actually comes back on screen.
+                    if let w = new2 {
+                        if w.isMiniaturized { w.deminiaturize(nil) }
+                        w.makeKeyAndOrderFront(nil)
+                        NSApp.activate(ignoringOtherApps: true)
+                    }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                        let w = AppDelegate.mainWindow()
+                        print("after the new handler runs: notes window visible="
+                              + "\(w?.isVisible ?? false)  key=\(w?.isKeyWindow ?? false)")
+                        exit(0)
+                    }
+                }
+            }
+        }
+    }
+
     static func scheduleDump() {
         // Select a paper first, or the detail pane shows the placeholder and the
         // editor never exists to be measured.
