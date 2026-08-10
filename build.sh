@@ -33,8 +33,8 @@ cat > "$BUNDLE/Contents/Info.plist" <<PLIST
   <key>CFBundleExecutable</key><string>$EXEC</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>1.4.0</string>
-  <key>CFBundleVersion</key><string>5</string>
+  <key>CFBundleShortVersionString</key><string>1.5.0</string>
+  <key>CFBundleVersion</key><string>6</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSPrincipalClass</key><string>NSApplication</string>
@@ -90,4 +90,4 @@ if [ "${NO_LAUNCH:-0}" != "1" ]; then
   echo "==> Launching"
   open "/Applications/$APP.app"
 fi
-echo "Done. Notes live in ~/paper-notes (git)."
+echo "Done. Notes live in ~/Library/Application Support/Paper Notes (git)."
