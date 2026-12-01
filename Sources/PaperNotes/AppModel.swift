@@ -3,9 +3,10 @@ import Observation
 
 enum Prefs {
     private static let d = UserDefaults.standard
-    /// Off until the repo's visibility is settled. Notes record what you did not
-    /// understand and candid verdicts on other people's work; that is a deliberate
-    /// decision to publish, not a default.
+    /// Off on a fresh install. Pushing publishes the notes whole — questions,
+    /// verdicts and all — in the website's public repo, which the site serves
+    /// (see README, "Git"); that is intended here, but it is a choice, not a
+    /// default.
     static var pushEnabled: Bool {
         get { d.bool(forKey: "pushEnabled") }
         set { d.set(newValue, forKey: "pushEnabled") }
@@ -78,7 +79,7 @@ final class AppModel {
         }
         Library.shared.bootstrap()
         refresh()
-        // Push on a timer rather than per note: a commit is instant and never fails,
+        // Push on a timer rather than per note: a commit is instant and local,
         // a push needs the network and shouldn't sit between you and the next thought.
         let t = Timer(timeInterval: 120, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.pushIfEnabled() }

@@ -213,14 +213,27 @@ than vanishing — the tag belongs to the paper.
 
 ## Git
 
-Commit per note (instant, never fails); push on a 120-second timer (needs the
+Commit per note (instant; a commit that cannot happen — a held `index.lock`, a
+merge or rebase in progress, a detached HEAD — is refused or reported in the
+status line and `~/Library/Application Support/Paper Notes/git-failures.log`,
+never swallowed); push on a 120-second timer, one push at a time (needs the
 network, should not sit between you and the next thought). Auth is the `osxkeychain`
 helper over HTTPS, the same path the existing website repo uses — the SSH key on this
 machine is rejected by GitHub and is not involved.
 
-**Pushing is off by default.** The notes record what you did not understand and
-candid verdicts on other people's work. Publishing that is a decision to make
-deliberately, so the toggle sits in the status bar and starts off.
+**Pushing publishes the notes, in full.** The library is `paper-notes/` in the
+public `narutatsuri.github.io` repo, and the site is served from that repo
+with `.nojekyll`, so everything committed there is public twice over: on GitHub,
+and as plain files at `https://narutatsuri.github.io/paper-notes/…`. That is
+intended. It covers every note file whole — the body (Summary *and*
+Questions/Comments, i.e. what you did not understand), and the frontmatter:
+verdicts, appraisals and their notes, ranks, project tags, queue positions,
+star/archive flags, and the absolute `pdf:` path on this Mac — plus
+`projects.txt`, `RECOMMENDATIONS.md`, `trusted-authors.txt`, `README.md`,
+`arxiv-categories.txt` and `reading-graph.json`. Not published: the PDFs
+(git-ignored, and stored in Application Support anyway) and the grader's cache
+(Application Support). Pushing is still a toggle in the status bar, and it
+starts off on a fresh install.
 
 ## Self-test
 
@@ -310,9 +323,11 @@ JSON. Per node
 the export carries geometry, title, link, and `Paper.webSummary`: the Summary
 section (current template) or claim section (old template) where written, the
 whole prose for a free-form note (the old site's imported summaries), and
-nothing for a templated note without one — questions, comments, confusions
-and verdicts stay off the web. Nothing to regenerate by hand — the push hook
-keeps `reading-graph.json` current.
+nothing for a templated note without one. That limits what the *graph page
+shows*, not what is published: the note files themselves — questions,
+comments, confusions, verdicts and all — are in the same public repo and
+served by the site (see Git above). Nothing to regenerate by hand — the push
+hook keeps `reading-graph.json` current.
 
 The renderer is `assets/reading-graph.js` in the website repo — a
 dependency-free canvas port of the graph window itself: GraphSim's physics
