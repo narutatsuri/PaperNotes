@@ -58,7 +58,13 @@ enum GraphExport {
     /// selftest and a clean website diff possible.
     static func payload(for library: [Paper]) -> [String: Any] {
         // Archived papers are out, exactly as they are out of the graph window.
-        let papers = library.filter { !$0.archaic }.sorted { $0.arxivID < $1.arxivID }
+        // One node per id: two files carrying the same id (a hand copy, a sync
+        // conflict) keep the one whose filename sorts first, so the bytes do
+        // not depend on directory order.
+        var seenIDs = Set<String>()
+        let papers = library.filter { !$0.archaic }
+            .sorted { ($0.arxivID, $0.filename) < ($1.arxivID, $1.filename) }
+            .filter { seenIDs.insert($0.arxivID).inserted }
         let edges = Relations.edges(in: papers)
         let placed = ForceLayout.layout(ids: papers.map(\.arxivID),
                                         edges: edges, size: canvas)
@@ -66,7 +72,7 @@ enum GraphExport {
         let years = papers.compactMap(\.year)
         let (loYear, hiYear) = (years.min() ?? 2020, years.max() ?? 2026)
 
-        let index = Dictionary(uniqueKeysWithValues:
+        let index = Dictionary(firstWins:
             papers.enumerated().map { ($1.arxivID, $0) })
         var nodes: [[String: Any]] = []
         for paper in papers {

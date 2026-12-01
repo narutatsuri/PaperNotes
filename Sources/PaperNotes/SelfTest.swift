@@ -1507,6 +1507,31 @@ enum SelfTest {
               && rankedA?.queuePosition == 2 && rankedA?.project == "Mid-rank project",
               "the stale batch copy was saved whole")
 
+        // --- two files carrying the same id
+        //
+        // A hand copy or a sync conflict leaves two notes with one id.
+        // Dictionary(uniqueKeysWithValues:) trapped on that in the queue, the
+        // graph and the website export — the whole run below would crash.
+        var dupA = Paper(arxivID: "2509.99999"); dupA.title = "Alpha copy"
+        dupA.queuePosition = 1
+        var dupB = Paper(arxivID: "2509.99999"); dupB.title = "Beta copy"
+        let dupOther = Paper(arxivID: "2509.88888")
+        let dupShelf = [dupA, dupB, dupOther]
+        let dupAdded = ReadingQueue.adding(["2509.88888"], to: dupShelf, atFront: true)
+        check("duplicate ids: the queue still adds",
+              dupAdded.contains { $0.arxivID == "2509.88888" && $0.queuePosition == 1 })
+        check("duplicate ids: the queue still removes",
+              ReadingQueue.removing(["2509.99999"], from: dupShelf)
+                  .contains { $0.arxivID == "2509.99999" && $0.queuePosition == -1 })
+        let dupNodes = (GraphExport.payload(for: dupShelf)["nodes"] as? [[String: Any]]) ?? []
+        check("duplicate ids: the export has one node per id, chosen by filename",
+              dupNodes.count == 2
+              && dupNodes.contains { ($0["title"] as? String) == "Alpha copy" },
+              "got \(dupNodes.count) nodes")
+        check("duplicate ids: and the export does not depend on input order",
+              GraphExport.text(for: dupShelf, wrap: false)
+                  == GraphExport.text(for: dupShelf.reversed(), wrap: false))
+
         model.draft = nil
         model.selectedID = nil
         try? FileManager.default.removeItem(at: tempLibrary)

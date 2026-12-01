@@ -327,6 +327,18 @@ struct Paper: Identifiable, Equatable {
     }
 }
 
+// MARK: - Duplicate ids
+
+extension Dictionary {
+    /// `init(uniqueKeysWithValues:)` without the trap: a repeated key keeps
+    /// its first value. Keys here are paper ids, and two note files can carry
+    /// the same id (a hand copy, a sync conflict); that must never crash the
+    /// queue, the graph or the website export.
+    init<S: Sequence>(firstWins pairs: S) where S.Element == (Key, Value) {
+        self.init(pairs, uniquingKeysWith: { first, _ in first })
+    }
+}
+
 // MARK: - Markdown round-trip
 
 extension Paper {

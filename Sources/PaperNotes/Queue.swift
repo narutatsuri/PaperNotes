@@ -25,7 +25,7 @@ enum ReadingQueue {
         let wanted = ids.map(PDFRefs.normalise).filter { !$0.isEmpty }
         guard !wanted.isEmpty else { return [] }
 
-        let byID = Dictionary(uniqueKeysWithValues:
+        let byID = Dictionary(firstWins:
             papers.map { (PDFRefs.normalise($0.arxivID), $0) })
         // Preserve the caller's order for the newcomers, dropping ids that
         // aren't in the library and any repeats within the same request.
@@ -75,7 +75,7 @@ enum ReadingQueue {
 
     /// Assigns 1…n over `order` and returns only the papers that moved.
     private static func renumber(_ order: [String], in papers: [Paper]) -> [Paper] {
-        let byID = Dictionary(uniqueKeysWithValues:
+        let byID = Dictionary(firstWins:
             papers.map { (PDFRefs.normalise($0.arxivID), $0) })
         var changed: [Paper] = []
         for (i, id) in order.enumerated() {

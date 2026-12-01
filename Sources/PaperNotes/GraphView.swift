@@ -259,7 +259,7 @@ struct GraphView: View {
         } ?? []
         // One dictionary, not a linear scan per node per frame — the sibling
         // Frontier graph showed where that road ends once the node count grows.
-        let byID = Dictionary(uniqueKeysWithValues: model.papers.map { ($0.arxivID, $0) })
+        let byID = Dictionary(firstWins: model.papers.map { ($0.arxivID, $0) })
 
         for (a, b, weight) in edges {
             guard let pa = sim.position(a), let pb = sim.position(b) else { continue }
