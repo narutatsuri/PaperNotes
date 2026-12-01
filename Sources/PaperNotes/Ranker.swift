@@ -95,6 +95,36 @@ enum Ranker {
         """
     }
 
+    /// Writes a ranking onto the papers as they are **now**, changing only the
+    /// band and the rank.
+    ///
+    /// The ranking call takes up to ten minutes, and the batch it was asked
+    /// about is a snapshot from before it. Saving those snapshot copies whole
+    /// reverted anything written meanwhile — a note's body, a queue position,
+    /// a project tag. So each paper is re-read from the library at apply time;
+    /// one deleted meanwhile is skipped. `batch` only limits which ids may be
+    /// written: the ones that were actually ranked.
+    @MainActor
+    @discardableResult
+    static func apply(_ placements: [Placement], ranked batch: [Paper])
+        -> [(paper: Paper, placement: Placement)] {
+        let ranked = Set(batch.map { PDFRefs.normalise($0.arxivID) })
+        var applied: [(paper: Paper, placement: Placement)] = []
+        // From disk, not the in-memory list: under `--rank` that list is
+        // from before the call, and the app may have saved notes since.
+        Library.shared.reload()
+        Library.shared.batch({ "rank: \($0) papers by how interesting the idea is" }) {
+            for p in placements where ranked.contains(p.arxivID) {
+                guard var paper = Library.shared.paper(withID: p.arxivID) else { continue }
+                paper.appraisal = p.band
+                paper.appraisalRank = p.rank
+                Library.shared.save(paper)
+                applied.append((paper, p))
+            }
+        }
+        return applied
+    }
+
     /// Parses the reply. Ignores anything that is not a known id, so a stray
     /// preamble line cannot shift every rank by one.
     static func parse(_ reply: String, known: Set<String>) -> [Placement] {

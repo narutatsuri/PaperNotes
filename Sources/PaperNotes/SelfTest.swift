@@ -1472,6 +1472,41 @@ enum SelfTest {
               && noteExists("lesswrong-astra-and-fable-still-hack-on"),
               "delete matched by prefix")
 
+        // --- a ranking is applied to the papers as they are now
+        //
+        // The ranking call takes minutes. Saving the batch snapshot whole
+        // reverted edits made meanwhile; only band and rank may change.
+        var rankA = Paper(arxivID: "st-rank-a"); rankA.title = "Rank A"
+        rankA.appraisalNote = "an idea"; rankA.body = "## Summary\n\nbefore"
+        var rankB = Paper(arxivID: "st-rank-b"); rankB.title = "Rank B"
+        rankB.appraisalNote = "another idea"
+        Library.shared.save(rankA, commit: false)
+        Library.shared.save(rankB, commit: false)
+        let rankSnapshot = [rankA, rankB]
+        // Edited on disk while the judge is thinking — by another process,
+        // so the in-memory list does not know yet.
+        var edited = rankA
+        edited.body = "## Summary\n\nwritten during the ranking"
+        edited.queuePosition = 2
+        edited.project = "Mid-rank project"
+        try? edited.markdown.write(
+            to: Library.papersDir.appendingPathComponent(edited.filename),
+            atomically: true, encoding: .utf8)
+        let rankApplied = Ranker.apply([
+            Ranker.Placement(arxivID: "st-rank-a", band: .gold, rank: 1, reason: ""),
+            Ranker.Placement(arxivID: "st-rank-b", band: .thin, rank: 2, reason: ""),
+            Ranker.Placement(arxivID: "st-not-ranked", band: .thin, rank: 3, reason: ""),
+        ], ranked: rankSnapshot)
+        let rankedA = Library.shared.paper(withID: "st-rank-a")
+        check("ranking: band and rank are written",
+              rankedA?.appraisal == .gold && rankedA?.appraisalRank == 1
+              && Library.shared.paper(withID: "st-rank-b")?.appraisalRank == 2
+              && rankApplied.count == 2)
+        check("ranking: edits made during the call survive it",
+              rankedA?.body.contains("written during the ranking") == true
+              && rankedA?.queuePosition == 2 && rankedA?.project == "Mid-rank project",
+              "the stale batch copy was saved whole")
+
         model.draft = nil
         model.selectedID = nil
         try? FileManager.default.removeItem(at: tempLibrary)

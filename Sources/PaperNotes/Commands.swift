@@ -379,28 +379,21 @@ enum Commands {
         }
 
         var counts: [Verdict: Int] = [:]
-        let byID = Dictionary(uniqueKeysWithValues: batch.map { (PDFRefs.normalise($0.arxivID), $0) })
-        MainActor.assumeIsolated {
-        Library.shared.batch({ "rank: \($0) papers by how interesting the idea is" }) {
-        for p in placements {
-            guard var paper = byID[p.arxivID] else { continue }
-            paper.appraisal = p.band
-            paper.appraisalRank = p.rank
-            MainActor.assumeIsolated { Library.shared.save(paper) }
+        // Re-read at apply time: the app may have edited notes during the call.
+        let applied = MainActor.assumeIsolated { Ranker.apply(placements, ranked: batch) }
+        for (paper, p) in applied {
             counts[p.band, default: 0] += 1
             print(String(format: "  %3d  %-7s %@", p.rank,
                          (p.band.label as NSString).utf8String!,
                          String((paper.title.isEmpty ? paper.arxivID : paper.title).prefix(56))
                             + (p.reason.isEmpty ? "" : "\n              " + p.reason)))
         }
-        }
-        }
         print("\nbands: " + Verdict.allCases
             .filter { $0 != .unset && (counts[$0] ?? 0) > 0 }
             .map { "\($0.label) \(counts[$0] ?? 0)" }
             .joined(separator: " · "))
-        if placements.count < batch.count {
-            print("\(batch.count - placements.count) papers were not placed and kept their old band.")
+        if applied.count < batch.count {
+            print("\(batch.count - applied.count) papers were not placed and kept their old band.")
         }
         exit(0)
     }

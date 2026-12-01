@@ -416,18 +416,11 @@ final class AppModel {
                         : "Only \(placed.count) of \(batch.count) came back placed — nothing changed."
                     return
                 }
-                let byID = Dictionary(uniqueKeysWithValues:
-                    batch.map { (PDFRefs.normalise($0.arxivID), $0) })
-                Library.shared.batch({ "rank: \($0) papers by how interesting the idea is" }) {
-                    for p in placed {
-                        guard var paper = byID[p.arxivID] else { continue }
-                        paper.appraisal = p.band
-                        paper.appraisalRank = p.rank
-                        Library.shared.save(paper)
-                    }
-                }
+                // Applied to the papers as they are now, not the batch
+                // snapshot: edits made during the call must survive it.
+                let applied = Ranker.apply(placed, ranked: batch)
                 self.refresh()
-                self.status = "Ranked \(placed.count) papers"
+                self.status = "Ranked \(applied.count) papers"
             }
         }
     }
