@@ -299,6 +299,34 @@ enum SelfTest {
                   let b = p.addedAt else { return false }
             return abs(a.timeIntervalSince(b)) < 0.001 && p.markdown.contains("added: ")
         }(), "written as a bare day, a day's additions would tie again")
+        // The library can be a folder of the website's repository. A note save
+        // must commit that folder and nothing else: not a staged page, not an
+        // unstaged one. Built so `add -A` / a bare `commit` fails it.
+        check("a library inside another repo commits only its own folder", {
+            let fm = FileManager.default
+            let repo = fm.temporaryDirectory.appendingPathComponent("pn-host-\(UUID().uuidString)")
+            let lib = repo.appendingPathComponent("paper-notes")
+            defer { try? fm.removeItem(at: repo) }
+            try? fm.createDirectory(at: lib, withIntermediateDirectories: true)
+            Git.run(["init", "-q", "-b", "main"], at: repo)
+            Git.run(["config", "user.email", "t@t"], at: repo); Git.run(["config", "user.name", "t"], at: repo)
+            let page = repo.appendingPathComponent("index.html"), draft = repo.appendingPathComponent("draft.html")
+            let note = lib.appendingPathComponent("note.md")
+            try? "v1".write(to: page, atomically: true, encoding: .utf8)
+            try? "v1".write(to: note, atomically: true, encoding: .utf8)
+            Git.run(["add", "-A"], at: repo); Git.run(["commit", "-q", "-m", "base"], at: repo)
+            try? "staged edit".write(to: page, atomically: true, encoding: .utf8)
+            Git.run(["add", "index.html"], at: repo)
+            try? "unstaged".write(to: draft, atomically: true, encoding: .utf8)
+            try? "v2".write(to: note, atomically: true, encoding: .utf8)
+            Git.ensureRepo(at: lib, remote: "https://example.invalid/x.git")
+            Git.commit(at: lib, message: "notes: x")
+            let changed = Git.run(["show", "--name-only", "--format=", "HEAD"], at: repo).output
+                .split(separator: "\n").map(String.init)
+            let stillStaged = Git.run(["diff", "--cached", "--name-only"], at: repo).output
+            return changed == ["paper-notes/note.md"] && stillStaged.contains("index.html")
+                && !fm.fileExists(atPath: lib.appendingPathComponent(".git").path)
+        }(), "a note save would have published the website's work in progress")
         check("papers from before added: keep a stable order", {
             var x = Paper(arxivID: "2401.00001"); x.readOn = Date()
             var y = Paper(arxivID: "2401.00002"); y.readOn = x.readOn

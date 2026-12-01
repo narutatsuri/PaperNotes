@@ -1,9 +1,17 @@
 # Paper Notes
 
 Reading notes for papers, with a citation graph as the spine. Notes are markdown in
-a git repo you own (`~/Library/Application Support/Paper Notes` →
-`github.com/narutatsuri/paper-notes`); the app
-is a lens over those files, never their owner.
+a git repo you own; the app is a lens over those files, never their owner.
+
+By default the library is its own repo at `~/Library/Application Support/Paper Notes`.
+It can instead be a folder of another repo. Here it is `paper-notes/` in the
+website's repo:
+
+    defaults write local.papernotes libraryRoot ~/Website/narutatsuri.github.io/paper-notes
+
+The app then commits only inside that folder (never the rest of the repo's
+changes, staged or not) and does not create a repo of its own there. PDFs stay
+in `~/Library/Application Support/Paper Notes/pdfs` either way.
 
 Built 2026-08-04.
 
@@ -286,13 +294,13 @@ preview panes survive it.
 
 ## The website graph
 
-The Misc. page of narutatsuri.github.io fetches `reading-graph.json` straight
-from this notes repo on GitHub (raw.githubusercontent serves public repos
-with open CORS), so the site's graph updates when the notes are pushed —
-nothing is committed to the website repo. The app regenerates the file just
+The notes page of narutatsuri.github.io fetches `paper-notes/reading-graph.json`
+from the site itself: the library is a folder of the website's repo, so the
+site's graph updates when the notes are pushed. The app regenerates the file just
 before any push that carries changes and commits it only when its bytes
-moved; the export is deterministic, so quiet cycles cost nothing. GitHub's
-CDN caches for ~5 minutes, which is how stale the site can briefly be.
+moved; the export is deterministic, so quiet cycles cost nothing. A push also
+publishes any other unpushed commits in the website repo, and each push
+rebuilds the site on GitHub Pages.
 
 `--export-graph <path>` writes the same export anywhere by hand: same nodes
 (archived out), same edges, same deterministic layout, viridis-by-year and

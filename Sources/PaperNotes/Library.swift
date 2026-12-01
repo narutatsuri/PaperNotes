@@ -21,13 +21,26 @@ final class Library {
     /// the actual notes repo. `getenv` rather than ProcessInfo: the selftest
     /// sets it at runtime, and ProcessInfo's snapshot cannot be trusted to see
     /// that.
+    ///
+    /// The `libraryRoot` default moves the notes into a folder of another
+    /// repository — here, `paper-notes/` inside the website's repo, which
+    /// serves the reading graph from it:
+    ///   defaults write local.papernotes libraryRoot ~/Website/<site>/paper-notes
+    /// The app then commits only inside that folder and never sweeps up the
+    /// rest of the repo's changes (see `Git.commit`). PDFs stay in
+    /// Application Support either way: see `pdfStore`.
     nonisolated static let root: URL = {
         if let raw = getenv("PN_LIBROOT"), raw.pointee != 0 {
             return URL(fileURLWithPath: String(cString: raw))
         }
-        return FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/Paper Notes")
+        if let custom = UserDefaults.standard.string(forKey: "libraryRoot"), !custom.isEmpty {
+            return URL(fileURLWithPath: (custom as NSString).expandingTildeInPath)
+        }
+        return appSupport
     }()
+
+    nonisolated static let appSupport: URL = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/Application Support/Paper Notes")
 
     /// Where the library used to live.
     nonisolated private static let legacyRoot = FileManager.default
@@ -50,7 +63,14 @@ final class Library {
     /// PDFs live beside the notes but are **git-ignored**. Two reasons: 269 MB of
     /// binaries would wreck a notes repo, and pushing published papers to a repo —
     /// this one is public — is a copyright problem the notes themselves are not.
-    nonisolated static var pdfStore: URL { root.appendingPathComponent("pdfs") }
+    /// Always in Application Support, even when the notes live in another
+    /// repository: 269 MB of PDFs do not belong in a website's working tree,
+    /// and the notes refer to them by absolute path. (Under PN_LIBROOT, beside
+    /// the scratch library, so a selftest never touches the real store.)
+    nonisolated static var pdfStore: URL {
+        (getenv("PN_LIBROOT").map { $0.pointee != 0 } ?? false ? root : appSupport)
+            .appendingPathComponent("pdfs")
+    }
 
     /// Copies a PDF into the app's own store and returns its new path, so the note
     /// no longer depends on wherever the file happened to be downloaded to.
@@ -219,8 +239,19 @@ enum Git {
         return (p.terminationStatus, String(data: data, encoding: .utf8) ?? "")
     }
 
+    /// The top of the repository `url` is in, or nil when it is in none.
+    static func toplevel(of url: URL) -> URL? {
+        let r = run(["rev-parse", "--show-toplevel"], at: url)
+        guard r.status == 0 else { return nil }
+        return URL(fileURLWithPath: r.output.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
     static func ensureRepo(at url: URL, remote: String) {
-        if !FileManager.default.fileExists(atPath: url.appendingPathComponent(".git").path) {
+        // A folder inside another repository (the website's) belongs to that
+        // repository: no nested repo of its own, and its remote is not ours.
+        if let top = toplevel(of: url) {
+            guard top.resolvingSymlinksInPath().path == url.resolvingSymlinksInPath().path else { return }
+        } else {
             run(["init", "-b", "main"], at: url)
         }
         let existing = run(["remote", "get-url", "origin"], at: url)
@@ -229,12 +260,16 @@ enum Git {
         }
     }
 
+    /// Commits what changed under `url`, and nothing else. Every path is
+    /// limited to `.`: when the library is a folder of a larger repository,
+    /// `add -A` alone stages the whole repository, and a bare `commit` takes
+    /// anything already staged there — someone's half-edited web page.
     static func commit(at url: URL, message: String) {
-        run(["add", "-A"], at: url)
+        run(["add", "-A", "--", "."], at: url)
         // Nothing staged is the normal case when a note is saved unchanged.
-        let status = run(["diff", "--cached", "--quiet"], at: url)
+        let status = run(["diff", "--cached", "--quiet", "--", "."], at: url)
         guard status.status != 0 else { return }
-        run(["commit", "-q", "-m", message], at: url)
+        run(["commit", "-q", "-m", message, "--", "."], at: url)
     }
 
     static var unpushedCount: Int {
@@ -249,7 +284,7 @@ enum Git {
 
     /// Returns nil on success, or a message to show.
     static func push() -> String? {
-        let r = run(["push", "-u", "origin", "main"], at: Library.root)
+        let r = run(["push", "-u", "origin", "HEAD"], at: Library.root)
         guard r.status != 0 else { return nil }
         return r.output
             .components(separatedBy: "\n")
