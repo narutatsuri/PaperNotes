@@ -69,6 +69,50 @@ enum SelfTest {
               "headings still locate their text")
         check("round-trip: pdf path", back.pdfPath == p.pdfPath)
 
+        // --- a newline inside a value cannot write frontmatter
+        //
+        // Authors scraped from a web page and hand-typed tags went into the
+        // file unescaped: "\nverdict: gold" set a verdict and "\n---" ended
+        // the frontmatter early. Every value is one line, always: the opening
+        // ---, then id, title, authors, venue, tags, project, refs, pdf, url.
+        var hostile = Paper(arxivID: "st-hostile")
+        hostile.title = "Title\r\nqueue: 1"
+        hostile.authors = ["Eve\nverdict: gold", "Mallory\n---\ninjected: x"]
+        hostile.tags = ["safe", "evil\nstarred: true"]
+        hostile.venue = "Venue\u{2028}archaic: true"
+        hostile.project = "Proj\nappraisal: gold"
+        hostile.refs = ["2401.05566\ncited: 999"]
+        hostile.pdfPath = "/tmp/x.pdf\nurl: https://evil.example"
+        hostile.sourceURL = "https://example.com/p\npublished: 1999-01-01"
+        hostile.body = "## Summary\n\nThe real body."
+        let hostileText = hostile.markdown
+        let hostileFront = hostileText.components(separatedBy: "\n---\n").first ?? ""
+        let hostileBack = Paper(markdown: hostileText)
+        // One injection per field, nothing else, so no early "---" can
+        // mask the others.
+        var injected = Paper(arxivID: "st-injected")
+        injected.authors = ["Eve\nverdict: gold"]
+        injected.tags = ["evil\nstarred: true"]
+        injected.venue = "Venue\narchaic: true"
+        injected.sourceURL = "https://example.com/p\nqueue: 1"
+        let injectedBack = Paper(markdown: injected.markdown)
+        check("frontmatter: injected fields do not take effect",
+              injectedBack?.verdict == .unset && injectedBack?.starred == false
+              && injectedBack?.archaic == false && injectedBack?.queuePosition == -1
+              && hostileBack?.appraisal == .unset && hostileBack?.citations == 0
+              && hostileBack?.publishedOn == nil,
+              "a value's newline started a new field")
+        check("frontmatter: one line per field, nothing ends it early",
+              hostileFront.components(separatedBy: CharacterSet.newlines).count == 10
+              && hostileBack?.body == hostile.body,
+              "got \(hostileFront.components(separatedBy: CharacterSet.newlines).count) lines")
+        check("frontmatter: values round-trip with the break as a space",
+              hostileBack?.authors == ["Eve verdict: gold", "Mallory --- injected: x"]
+              && hostileBack?.tags == ["safe", "evil starred: true"]
+              && hostileBack?.project == "Proj appraisal: gold"
+              && hostileBack?.title == "Title  queue: 1",
+              "got \(String(describing: hostileBack?.authors)) / \(String(describing: hostileBack?.title))")
+
         // --- project tags
         //
         // The tag is a name in the paper's own frontmatter; projects.txt only

@@ -372,13 +372,18 @@ extension Paper {
         return f
     }()
 
+    /// Every free-text value goes through `escape`: one line per field is the
+    /// whole format, so a newline inside a value — an author scraped from a web
+    /// page, a hand-typed tag — would end the field and start another. A value
+    /// carrying "\nverdict: gold" set a verdict, and "\n---" ended the
+    /// frontmatter early, spilling the rest into the note's body.
     var markdown: String {
         var out = "---\n"
         // Calling a hand-made key "arxiv:" in a file meant to outlive the app
         // would be a small lie that compounds; non-arXiv keys are written as "id:".
-        out += (isArxiv ? "arxiv" : "id") + ": \(arxivID)\n"
+        out += (isArxiv ? "arxiv" : "id") + ": \(Self.escape(arxivID))\n"
         out += "title: \(Self.escape(title))\n"
-        if !authors.isEmpty { out += "authors: \(authors.joined(separator: "; "))\n" }
+        if !authors.isEmpty { out += "authors: \(authors.map(Self.escape).joined(separator: "; "))\n" }
         if let year { out += "year: \(year)\n" }
         if !venue.isEmpty { out += "venue: \(Self.escape(venue))\n" }
         if let readOn { out += "read: \(Self.iso.string(from: readOn))\n" }
@@ -388,11 +393,11 @@ extension Paper {
         if !appraisalNote.isEmpty { out += "appraisal_note: \(Self.escape(appraisalNote))\n" }
         if appraisalScore >= 0 { out += "appraisal_score: \(appraisalScore)\n" }
         if appraisalRank > 0 { out += "appraisal_rank: \(appraisalRank)\n" }
-        if !tags.isEmpty { out += "tags: \(tags.joined(separator: ", "))\n" }
+        if !tags.isEmpty { out += "tags: \(tags.map(Self.escape).joined(separator: ", "))\n" }
         if !project.isEmpty { out += "project: \(Self.escape(project))\n" }
-        if !refs.isEmpty { out += "refs: \(refs.joined(separator: ", "))\n" }
-        if !pdfPath.isEmpty { out += "pdf: \(pdfPath)\n" }
-        if !sourceURL.isEmpty { out += "url: \(sourceURL)\n" }
+        if !refs.isEmpty { out += "refs: \(refs.map(Self.escape).joined(separator: ", "))\n" }
+        if !pdfPath.isEmpty { out += "pdf: \(Self.escape(pdfPath))\n" }
+        if !sourceURL.isEmpty { out += "url: \(Self.escape(sourceURL))\n" }
         if let p = publishedOn { out += "published: \(Self.iso.string(from: p))\n" }
         if citations > 0 { out += "cited: \(citations)\n" }
         if starred { out += "starred: true\n" }
@@ -403,8 +408,12 @@ extension Paper {
         return out
     }
 
-    private static func escape(_ s: String) -> String {
-        s.replacingOccurrences(of: "\n", with: " ")
+    /// Every line break becomes a space: \n, and also \r, U+2028 and the rest
+    /// of `.newlines`, which this parser ignores but the website's YAML
+    /// reader does not.
+    static func escape(_ s: String) -> String {
+        guard s.rangeOfCharacter(from: .newlines) != nil else { return s }
+        return s.components(separatedBy: .newlines).joined(separator: " ")
     }
 
     /// Parses our own dialect rather than general YAML — the format is ours, so a
