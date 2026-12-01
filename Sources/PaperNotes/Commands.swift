@@ -294,8 +294,8 @@ enum Commands {
         // Re-grading a paper costs a minute and changes nothing, so by default skip
         // the ones already done.
         if !force { targets = targets.filter { $0.appraisal == .unset } }
-        let skipped = targets.filter { $0.pdfPath.isEmpty }
-        targets = targets.filter { !$0.pdfPath.isEmpty }
+        let skipped = targets.filter { $0.resolvedPDF == nil }
+        targets = targets.filter { $0.resolvedPDF != nil }
 
         print("\(all.count) papers · \(targets.count) to appraise"
               + (skipped.isEmpty ? "" : " · \(skipped.count) skipped, no PDF"))

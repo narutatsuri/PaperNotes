@@ -98,7 +98,11 @@ enum GradeCache {
     static let promptVersion = "2026-08-05.answers+ask"
 
     static var directory: URL {
-        FileManager.default.homeDirectoryForCurrentUser
+        // Under PN_LIBROOT (the selftest), beside the scratch library.
+        if let raw = getenv("PN_LIBROOT"), raw.pointee != 0 {
+            return URL(fileURLWithPath: String(cString: raw)).appendingPathComponent("grades")
+        }
+        return FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/PaperNotes/grades")
     }
 
@@ -115,12 +119,15 @@ enum GradeCache {
 
     static func load(_ key: String) -> String? {
         let url = directory.appendingPathComponent("\(key).txt")
-        guard let text = try? String(contentsOf: url, encoding: .utf8), !text.isEmpty
+        guard let text = try? String(contentsOf: url, encoding: .utf8), !text.isEmpty,
+              text != Judge.noPDFText   // stored by older builds; a miss, not a grade
         else { return nil }
         return text
     }
 
     static func save(_ key: String, _ text: String) {
+        // A missing PDF is a failure to retry, never a result to keep.
+        guard text != Judge.noPDFText else { return }
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try? text.write(to: directory.appendingPathComponent("\(key).txt"),
                         atomically: true, encoding: .utf8)

@@ -1,5 +1,6 @@
 import Foundation
 import CoreGraphics
+import CoreText
 
 /// Exercises the parts that would fail silently: the markdown round-trip (a lossy
 /// one would quietly eat your notes) and the citation graph (an empty one would look
@@ -1531,6 +1532,54 @@ enum SelfTest {
         check("duplicate ids: and the export does not depend on input order",
               GraphExport.text(for: dupShelf, wrap: false)
                   == GraphExport.text(for: dupShelf.reversed(), wrap: false))
+
+        // --- grading reads the stored PDF, and never caches its absence
+        //
+        // A note whose pdf: path went stale still has its copy in the store;
+        // the grader and the appraisal read the raw path and saw nothing.
+        // And "No PDF text available" was cached as if it were a grade.
+        let gradeID = "2509.77777"
+        try? FileManager.default.createDirectory(at: Library.pdfStore,
+                                                 withIntermediateDirectories: true)
+        let storedPDF = Library.pdfStore.appendingPathComponent("\(gradeID).pdf")
+        var pdfBox = CGRect(x: 0, y: 0, width: 300, height: 200)
+        if let ctx = CGContext(storedPDF as CFURL, mediaBox: &pdfBox, nil) {
+            ctx.beginPDFPage(nil)
+            let text = NSAttributedString(string: "Stored copy of the paper",
+                attributes: [NSAttributedString.Key(kCTFontAttributeName as String):
+                                 CTFontCreateWithName("Helvetica" as CFString, 14, nil)])
+            ctx.textPosition = CGPoint(x: 20, y: 100)
+            CTLineDraw(CTLineCreateWithAttributedString(text), ctx)
+            ctx.endPDFPage()
+            ctx.closePDF()
+        }
+        var staleGrade = Paper(arxivID: gradeID)
+        staleGrade.pdfPath = "/nonexistent/Downloads/moved-away.pdf"
+        staleGrade.body = "## Summary\n\nA real note."
+        check("grading: a stale pdf path still finds the stored copy",
+              Judge.gradeExcerpt(staleGrade).contains("Stored copy")
+              && Judge.appraisalExcerpt(staleGrade).contains("Stored copy"),
+              "the grader read the raw path and got nothing")
+        var noPDF = Paper(arxivID: "2509.66666")
+        noPDF.body = "## Summary\n\nA note with no PDF anywhere."
+        let noPDFGrade = GradeCache.grade(noPDF)   // returns before any model call
+        check("grading: a missing PDF is reported",
+              noPDFGrade.text == Judge.noPDFText && !noPDFGrade.cached)
+        check("grading: and is not cached as a grade",
+              GradeCache.load(GradeCache.key(for: noPDF)) == nil
+              && !FileManager.default.fileExists(atPath: GradeCache.directory
+                  .appendingPathComponent("\(GradeCache.key(for: noPDF)).txt").path),
+              "the next try, once the PDF is back, must be live")
+        try? FileManager.default.createDirectory(at: GradeCache.directory,
+                                                 withIntermediateDirectories: true)
+        try? Judge.noPDFText.write(to: GradeCache.directory
+            .appendingPathComponent("\(GradeCache.key(for: noPDF)).txt"),
+            atomically: true, encoding: .utf8)
+        check("grading: one cached by an older build is a miss",
+              GradeCache.load(GradeCache.key(for: noPDF)) == nil
+              && GradeCache.grade(noPDF).cached == false)
+        check("grading: the cache stays inside the scratch library",
+              GradeCache.directory.path.hasPrefix(tempLibrary.path))
 
         model.draft = nil
         model.selectedID = nil

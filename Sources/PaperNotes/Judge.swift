@@ -76,12 +76,8 @@ enum Judge {
     /// the note as evidence against you.
     static func gradeNote(_ paper: Paper) -> String? {
         let questions = paper.questions
-        // A question about section 5 cannot be answered from the first six pages.
-        // The wider excerpt is only paid for when there is something to answer.
-        let excerpt = questions.isEmpty
-            ? excerpt(of: paper.resolvedPDF?.path ?? paper.pdfPath)
-            : excerpt(of: paper.pdfPath, pages: 25, limit: 90_000)
-        guard !excerpt.isEmpty else { return "No PDF text available for this paper." }
+        let excerpt = gradeExcerpt(paper)
+        guard !excerpt.isEmpty else { return noPDFText }
 
         var asked = ""
         if !questions.confusionSection.isEmpty {
@@ -134,6 +130,27 @@ enum Judge {
         """, timeout: 300)
     }
 
+    /// What `gradeNote` returns when there is no PDF text to grade against.
+    /// A failure, not a grade: `GradeCache` never stores it, so the next try
+    /// — once the PDF is back — is live rather than this message forever.
+    static let noPDFText = "No PDF text available for this paper."
+
+    /// The PDF text the grader sees. A question about section 5 cannot be
+    /// answered from the first six pages, so the wider excerpt is only paid
+    /// for when there is something to answer. Read from `resolvedPDF`, not the
+    /// raw `pdfPath`: a path that went stale still finds the stored copy.
+    static func gradeExcerpt(_ paper: Paper) -> String {
+        let path = paper.resolvedPDF?.path ?? ""
+        return paper.questions.isEmpty
+            ? excerpt(of: path)
+            : excerpt(of: path, pages: 25, limit: 90_000)
+    }
+
+    /// The opening pages the appraisal reads, from `resolvedPDF` likewise.
+    static func appraisalExcerpt(_ paper: Paper) -> String {
+        excerpt(of: paper.resolvedPDF?.path ?? "", pages: 8)
+    }
+
     /// Grades the *paper*, on whether the idea in it is worth your attention.
     ///
     /// Deliberately not a quality review. Rigour is what referees are for, and a
@@ -142,7 +159,7 @@ enum Judge {
     /// something. The rubric below is written to fight that, because the default
     /// behaviour of any model asked to "grade a paper" is to grade the execution.
     static func appraise(_ paper: Paper) -> (verdict: Verdict, note: String, score: Int)? {
-        let excerpt = excerpt(of: paper.pdfPath, pages: 8)
+        let excerpt = appraisalExcerpt(paper)
         guard !excerpt.isEmpty else { return nil }
         guard let reply = ask("""
         Grade this paper for a researcher who reads to find ideas — surprising
