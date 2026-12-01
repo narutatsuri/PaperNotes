@@ -274,6 +274,38 @@ enum SelfTest {
 
         check("within a year, ordering is by month",
               SortOrder.apply(.published, to: [june, sept]).first?.arxivID == "2509.25123")
+
+        // "Recently added" is the order papers entered the library, whatever
+        // happened to them afterwards. Built so the old comparator (readOn) fails:
+        // the first paper's note was written later (readOn restamped), the last
+        // was queued (readOn cleared), and all three were added on one day.
+        check("recently added follows add order, not read dates", {
+            var first = Paper(arxivID: "2401.00001"); first.addedAt = Paper.addStamp()
+            var second = Paper(arxivID: "2301.00002"); second.addedAt = Paper.addStamp()
+            var third = Paper(arxivID: "2501.00003"); third.addedAt = Paper.addStamp()
+            first.readOn = Date().addingTimeInterval(86_400 * 3)
+            second.readOn = Date()
+            third.readOn = nil
+            let order = SortOrder.apply(.added, to: [second, first, third]).map(\.arxivID)
+            return order == ["2501.00003", "2301.00002", "2401.00001"]
+        }(), "sorting on readOn put a queued paper last and a re-read one first")
+        check("add stamps strictly increase, even within a millisecond", {
+            let stamps = (0..<2000).map { _ in Paper.addStamp() }
+            return zip(stamps, stamps.dropFirst()).allSatisfy { $0 < $1 }
+        }(), "a batch import would tie and come out in arbitrary order")
+        check("added: survives the file with its time", {
+            var p = Paper(arxivID: "2401.00001"); p.addedAt = Paper.addStamp()
+            guard let back = Paper(markdown: p.markdown), let a = back.addedAt,
+                  let b = p.addedAt else { return false }
+            return abs(a.timeIntervalSince(b)) < 0.001 && p.markdown.contains("added: ")
+        }(), "written as a bare day, a day's additions would tie again")
+        check("papers from before added: keep a stable order", {
+            var x = Paper(arxivID: "2401.00001"); x.readOn = Date()
+            var y = Paper(arxivID: "2401.00002"); y.readOn = x.readOn
+            let a = SortOrder.apply(.added, to: [x, y]).map(\.arxivID)
+            let b = SortOrder.apply(.added, to: [y, x]).map(\.arxivID)
+            return a == b
+        }(), "ties were broken by whatever order the files were listed in")
         check("template is not mistaken for a note",
               !Paper(arxivID: "1234.5678").isSubstantive,
               "an untouched template counts as unread")

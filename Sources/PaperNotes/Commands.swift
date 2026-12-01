@@ -76,6 +76,7 @@ enum Commands {
             paper.venue = url.host?.replacingOccurrences(of: "www.", with: "") ?? ""
             paper.sourceURL = url.absoluteString
             paper.readOn = Date()
+            paper.addedAt = Paper.addStamp()
             Library.shared.save(paper)
             print("✓ \(key)")
             print("  \(meta.title)")
@@ -211,6 +212,24 @@ enum Commands {
             let where_ = notes.isEmpty ? "" : "  (\(notes.joined(separator: ", ")))"
             print("  \(h.paper.arxivID)  \(h.paper.title.prefix(58))\(where_)")
             if !h.snippet.isEmpty { print("      \(h.snippet.prefix(110))") }
+        }
+        exit(0)
+    }
+
+    /// `--added [n]` prints the library in "Recently added" order, exactly as
+    /// the sidebar sorts it, with each paper's add time — so the order can be
+    /// checked against what was imported without looking at the window.
+    static func added(_ args: [String]) -> Never {
+        let n = args.first.flatMap(Int.init) ?? 15
+        MainActor.assumeIsolated { Library.shared.bootstrap() }
+        let library = MainActor.assumeIsolated { Library.shared.papers }
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        f.timeZone = .current
+        let missing = library.filter { $0.addedAt == nil }.count
+        print("\(library.count) papers, \(missing) without an add time")
+        for p in SortOrder.apply(.added, to: library).prefix(n) {
+            print("  \(p.addedAt.map(f.string(from:)) ?? "(none)")  \(p.arxivID)  \(p.title.prefix(50))")
         }
         exit(0)
     }

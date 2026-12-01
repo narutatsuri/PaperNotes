@@ -337,6 +337,7 @@ final class AppModel {
             paper.citations = meta.citations
         }
         paper.readOn = Date()
+        paper.addedAt = Paper.addStamp()
 
         Library.shared.save(paper)
         refresh()
@@ -374,6 +375,7 @@ final class AppModel {
         paper.venue = url.host?.replacingOccurrences(of: "www.", with: "") ?? ""
         paper.sourceURL = url.absoluteString
         paper.readOn = Date()
+        paper.addedAt = Paper.addStamp()
         Library.shared.save(paper)
         refresh()
         select(paper.arxivID)

@@ -101,6 +101,9 @@ struct PaperNotesApp: App {
         if args.contains("--rank") {
             Commands.rank([])
         }
+        if let i = args.firstIndex(of: "--added") {
+            Commands.added(Array(args[(i + 1)...]))
+        }
         if let i = args.firstIndex(of: "--search") {
             Commands.search(Array(args[(i + 1)...]))
         }

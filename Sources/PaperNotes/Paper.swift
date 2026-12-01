@@ -31,6 +31,12 @@ struct Paper: Identifiable, Equatable {
     var year: Int?
     var venue: String = ""
     var readOn: Date?
+    /// When the paper entered the library, to the millisecond. Set once, by
+    /// whatever added it, and never touched again. "Recently added" used to sort
+    /// on `readOn`, which is a day with no time (so a day's additions tied and
+    /// came out in arbitrary order), is cleared when a paper is queued, and is
+    /// restamped when a note is first written.
+    var addedAt: Date?
     /// Yours. Never written by the app.
     var verdict: Verdict = .unset
     /// Claude's, written when the paper is added. Kept in a separate field rather
@@ -324,6 +330,29 @@ struct Paper: Identifiable, Equatable {
 // MARK: - Markdown round-trip
 
 extension Paper {
+    /// `added:` is an instant, not a day: ISO 8601 with milliseconds and offset.
+    private static let instant: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        f.timeZone = .current
+        return f
+    }()
+
+    private static var lastStamp = Date.distantPast
+    private static let stampLock = NSLock()
+
+    /// The add time for a paper entering the library now. Strictly increasing
+    /// within the process, so a batch import keeps the order it ran in even
+    /// when two papers land in the same millisecond.
+    static func addStamp() -> Date {
+        stampLock.lock(); defer { stampLock.unlock() }
+        let ms = (Date().timeIntervalSince1970 * 1000).rounded(.down) / 1000
+        var now = Date(timeIntervalSince1970: ms)
+        if now <= lastStamp { now = lastStamp.addingTimeInterval(0.001) }
+        lastStamp = now
+        return now
+    }
+
     private static let iso: DateFormatter = {
         let f = DateFormatter()
         f.dateFormat = "yyyy-MM-dd"
@@ -341,6 +370,7 @@ extension Paper {
         if let year { out += "year: \(year)\n" }
         if !venue.isEmpty { out += "venue: \(Self.escape(venue))\n" }
         if let readOn { out += "read: \(Self.iso.string(from: readOn))\n" }
+        if let addedAt { out += "added: \(Self.instant.string(from: addedAt))\n" }
         if verdict != .unset { out += "verdict: \(verdict.rawValue)\n" }
         if appraisal != .unset { out += "appraisal: \(appraisal.rawValue)\n" }
         if !appraisalNote.isEmpty { out += "appraisal_note: \(Self.escape(appraisalNote))\n" }
@@ -387,6 +417,7 @@ extension Paper {
         self.year = front["year"].flatMap(Int.init)
         self.venue = front["venue"] ?? ""
         self.readOn = front["read"].flatMap { Self.iso.date(from: $0) }
+        self.addedAt = front["added"].flatMap { Self.instant.date(from: $0) }
         self.verdict = Verdict(rawValue: front["verdict"] ?? "") ?? .unset
         self.appraisal = Verdict(rawValue: front["appraisal"] ?? "") ?? .unset
         self.appraisalNote = front["appraisal_note"] ?? ""

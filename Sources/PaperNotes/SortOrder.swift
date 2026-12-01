@@ -30,7 +30,15 @@ enum SortOrder: String, CaseIterable, Identifiable {
                     > ($1.published.year, $1.published.month, $1.arxivID)
             }
         case .added:
-            return papers.sorted { ($0.readOn ?? .distantPast) > ($1.readOn ?? .distantPast) }
+            // When it entered the library, not when it was read: readOn is a day
+            // with no time, is cleared by queueing and restamped by the first
+            // note. Ties (only papers from before `added:` existed) go by id so
+            // the order is the same every time.
+            return papers.sorted { a, b in
+                let l = a.addedAt ?? a.readOn ?? .distantPast
+                let r = b.addedAt ?? b.readOn ?? .distantPast
+                return l != r ? l > r : a.arxivID > b.arxivID
+            }
         case .interest:
             // By the grade on the shelf — yours where you wrote one, Claude's
             // otherwise — then by recency inside each band. Ungraded papers sink,

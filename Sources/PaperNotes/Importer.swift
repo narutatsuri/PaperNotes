@@ -137,6 +137,7 @@ enum Importer {
             paper.title = PDFRefs.guessTitle(in: url) ?? ""
             paper.pdfPath = Library.adopt(url, for: id) ?? url.path
             paper.readOn = Date()
+            paper.addedAt = Paper.addStamp()
             // The containing folder is a topic label you already curated by hand;
             // keeping it costs nothing and it is better than any tag I could infer.
             let folder = url.deletingLastPathComponent().lastPathComponent
