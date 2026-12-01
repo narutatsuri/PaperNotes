@@ -2,6 +2,12 @@
 
 All releases of PaperNotes. Versions follow semver; each is a git tag and a GitHub release.
 
+## 1.7.1 — 2026-12-01
+
+- Fixed: "Recently added" now lists papers in the order they were added. It sorted by read date, which had no time of day, was cleared when a paper was queued, and changed when a note was first written.
+- Existing papers get their add time from the notes history.
+- New: `--added [n]` prints the library in that order from the command line.
+
 ## 1.7.0 — 2026-09-23
 
 - Paper Notes: autosave, projects, blog posts, website graph export
