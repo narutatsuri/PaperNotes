@@ -311,11 +311,10 @@ enum Commands {
                              i + 1, targets.count, paper.arxivID))
                 continue
             }
-            var updated = paper
-            updated.appraisal = result.verdict
-            updated.appraisalNote = result.note
-            updated.appraisalScore = result.score
-            MainActor.assumeIsolated { Library.shared.save(updated) }
+            MainActor.assumeIsolated {
+                Ranker.applyAppraisal(id: paper.arxivID, verdict: result.verdict,
+                                      note: result.note, score: result.score)
+            }
             counts[result.verdict, default: 0] += 1
             scores.append(result.score)
             print(String(format: "  %2d/%d  %-7s %3d  %@", i + 1, targets.count,

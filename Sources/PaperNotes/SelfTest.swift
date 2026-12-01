@@ -1322,6 +1322,22 @@ enum SelfTest {
               Library.shared.paper(withID: "st-draft-a")?.queuePosition == 3,
               "writing the whole draft would undo whatever landed since it loaded")
 
+        // --appraise applies its verdict to the paper as it is on disk when the
+        // call returns, not the copy it started with.
+        if var started = Library.shared.paper(withID: "st-draft-b") {
+            var meanwhile = started
+            meanwhile.body = "written while the appraisal ran"
+            meanwhile.queuePosition = 5
+            Library.shared.save(meanwhile, commit: false)
+            started.appraisalNote = "stale"   // the snapshot the old code saved
+            Ranker.applyAppraisal(id: "st-draft-b", verdict: .solid, note: "an idea", score: 61)
+        }
+        let appraisedNow = Library.shared.paper(withID: "st-draft-b")
+        check("an appraisal keeps edits made while it ran",
+              appraisedNow?.body == "written while the appraisal ran" && appraisedNow?.queuePosition == 5
+                  && appraisedNow?.appraisal == .solid && appraisedNow?.appraisalScore == 61,
+              "--appraise saved its starting copy over the note")
+
         // ⌘S is the same promise: a rank that landed after the note was
         // opened must survive an explicit save.
         if var r = Library.shared.paper(withID: "st-draft-a") {

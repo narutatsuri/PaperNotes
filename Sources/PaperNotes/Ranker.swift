@@ -125,6 +125,21 @@ enum Ranker {
         return applied
     }
 
+    /// Writes one paper's appraisal onto the paper as it is on disk *now*.
+    /// `--appraise` waits on Claude for up to four minutes per paper; saving
+    /// the copy it started with reverted notes, queue positions and tags
+    /// written in the meantime. Returns false if the paper has gone.
+    @MainActor @discardableResult
+    static func applyAppraisal(id: String, verdict: Verdict, note: String, score: Int) -> Bool {
+        Library.shared.reload()
+        guard var paper = Library.shared.paper(withID: id) else { return false }
+        paper.appraisal = verdict
+        paper.appraisalNote = note
+        paper.appraisalScore = score
+        Library.shared.save(paper)
+        return true
+    }
+
     /// Parses the reply. Ignores anything that is not a known id, so a stray
     /// preamble line cannot shift every rank by one.
     static func parse(_ reply: String, known: Set<String>) -> [Placement] {
