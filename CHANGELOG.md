@@ -2,6 +2,17 @@
 
 All releases of PaperNotes. Versions follow semver; each is a git tag and a GitHub release.
 
+## 1.8.1 — 2026-12-01
+
+- Fixed: saving or deleting a paper could delete another paper's note when one key was a prefix of the other (e.g. ACL `2021.emnlp-main.7` and `…main.70`).
+- Fixed: "Rank Library by Interest" and `--rank` no longer undo note edits, queue changes or project tags made while the ranking was running; only the band and rank change.
+- Fixed: two notes with the same id no longer crash the reading queue, the graph or the website export.
+- Fixed: grading and `--appraise` find the stored PDF when a note's PDF path is out of date, and "No PDF text available" is no longer saved as a grade.
+- Fixed: a line break inside an author, tag or other field can no longer add or break fields in a note's frontmatter.
+- Fixed: a commit that fails (a held `index.lock`, a merge or rebase in progress, a detached HEAD) is now shown in the status line and logged instead of silently skipped, and the app no longer commits into a repository mid-merge.
+- Fixed: Push Now, the push toggle and the timer no longer start overlapping pushes.
+- README: says plainly that pushing publishes the notes in full on the public website.
+
 ## 1.8.0 — 2026-12-01
 
 - The notes can live in a folder of another repository; here they are in the website's repo, which now serves the reading graph from itself. The app commits only that folder.
