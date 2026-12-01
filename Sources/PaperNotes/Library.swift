@@ -178,14 +178,18 @@ final class Library {
     /// which fires as you type. Committing there would flood the history with
     /// keystroke bursts; the changes are committed when you leave the note, and
     /// `git add -A` sweeps anything still pending into the next commit anyway.
+    ///
+    /// `replacing:` names the key the paper had before, when it is being
+    /// re-keyed: that key's file is removed too.
     @discardableResult
-    func save(_ paper: Paper, commit: Bool = true) -> URL {
+    func save(_ paper: Paper, commit: Bool = true, replacing previousID: String? = nil) -> URL {
         let fm = FileManager.default
         try? fm.createDirectory(at: Self.papersDir, withIntermediateDirectories: true)
 
         let target = Self.papersDir.appendingPathComponent(paper.filename)
-        if let existing = (try? fm.contentsOfDirectory(at: Self.papersDir, includingPropertiesForKeys: nil))?
-            .first(where: { $0.lastPathComponent.hasPrefix(paper.arxivID) && $0 != target }) {
+        let ids = [paper.arxivID] + [previousID].compactMap { $0 }
+        for existing in (try? fm.contentsOfDirectory(at: Self.papersDir, includingPropertiesForKeys: nil)) ?? []
+        where existing != target && ids.contains(where: { Self.isFile(existing.lastPathComponent, of: $0) }) {
             try? fm.removeItem(at: existing)
         }
         try? paper.markdown.write(to: target, atomically: true, encoding: .utf8)
@@ -203,13 +207,22 @@ final class Library {
     func delete(_ paper: Paper) {
         let fm = FileManager.default
         if let match = (try? fm.contentsOfDirectory(at: Self.papersDir, includingPropertiesForKeys: nil))?
-            .first(where: { $0.lastPathComponent.hasPrefix(paper.arxivID) }) {
+            .first(where: { Self.isFile($0.lastPathComponent, of: paper.arxivID) }) {
             try? fm.removeItem(at: match)
         }
         let stored = Self.pdfStore.appendingPathComponent("\(PDFRefs.normalise(paper.arxivID)).pdf")
         if fm.fileExists(atPath: stored.path) { try? fm.removeItem(at: stored) }
         reload()
         Git.commit(at: Self.root, message: "remove: \(paper.title.isEmpty ? paper.arxivID : String(paper.title.prefix(60)))")
+    }
+
+    /// Whether `name` is the note file for the paper keyed `id`: `<id>.md`, or
+    /// `<id>--<title slug>.md` (see `Paper.slug`). Not a bare prefix test —
+    /// `lesswrong-astra-and-fable` is a prefix of another post's key, and ACL's
+    /// `2021.emnlp-main.7` of `…main.70`, so `hasPrefix` deleted the other
+    /// paper's note whenever this one was saved or removed.
+    nonisolated static func isFile(_ name: String, of id: String) -> Bool {
+        name == "\(id).md" || (name.hasPrefix("\(id)--") && name.hasSuffix(".md"))
     }
 
     private func commitMessage(for paper: Paper) -> String {

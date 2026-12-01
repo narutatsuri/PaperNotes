@@ -1439,6 +1439,39 @@ enum SelfTest {
               && Library.shared.paper(withID: "st-proj-a")?.project == "",
               "the tag leaves the file; the paper stays")
 
+        // --- saving or deleting one paper never touches a paper whose key
+        // it is a prefix of
+        //
+        // `lesswrong-astra-and-fable` is a prefix of a longer post's key, and
+        // ACL's `2021.emnlp-main.7` of `…main.70`. Matching "this paper's old
+        // file" by prefix deleted the other paper's note.
+        func noteExists(_ id: String) -> Bool {
+            ((try? FileManager.default.contentsOfDirectory(atPath: Library.papersDir.path)) ?? [])
+                .contains { Library.isFile($0, of: id) }
+        }
+        var aclShort = Paper(arxivID: "2021.emnlp-main.7"); aclShort.title = "Short key"
+        var aclLong = Paper(arxivID: "2021.emnlp-main.70"); aclLong.title = "Long key"
+        Library.shared.save(aclLong, commit: false)
+        Library.shared.save(aclShort, commit: false)
+        aclShort.title = "Short key, retitled"
+        Library.shared.save(aclShort, commit: false)
+        check("prefix keys: saving a retitled paper keeps the longer key's note",
+              noteExists("2021.emnlp-main.70")
+              && Library.shared.paper(withID: "2021.emnlp-main.70")?.title == "Long key",
+              "save matched the old file by prefix")
+        check("prefix keys: and the retitled paper has exactly one file",
+              ((try? FileManager.default.contentsOfDirectory(atPath: Library.papersDir.path)) ?? [])
+                  .filter { Library.isFile($0, of: "2021.emnlp-main.7") }.count == 1)
+        var lwShort = Paper(arxivID: "lesswrong-astra-and-fable"); lwShort.title = "Astra"
+        var lwLong = Paper(arxivID: "lesswrong-astra-and-fable-still-hack-on"); lwLong.title = "Still hack"
+        Library.shared.save(lwLong, commit: false)
+        Library.shared.save(lwShort, commit: false)
+        Library.shared.delete(lwShort)
+        check("prefix keys: deleting a paper leaves the longer key's note",
+              !noteExists("lesswrong-astra-and-fable")
+              && noteExists("lesswrong-astra-and-fable-still-hack-on"),
+              "delete matched by prefix")
+
         model.draft = nil
         model.selectedID = nil
         try? FileManager.default.removeItem(at: tempLibrary)

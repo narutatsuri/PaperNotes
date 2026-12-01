@@ -112,6 +112,7 @@ enum Commands {
         var rekeyed = 0, fetched = 0, skipped = 0
         Library.shared.batch({ "repair: re-keyed .pdf ids and refetched metadata for \($0) papers" }) {
             for var paper in papers {
+                let originalID = paper.arxivID
                 let clean = PDFRefs.normalise(paper.arxivID)
                 let needsKey = paper.arxivID.lowercased().hasSuffix(".pdf")
                     && Paper.isArxivID(clean)
@@ -125,9 +126,8 @@ enum Commands {
                         continue
                     }
                     claimed.insert(clean)
-                    // The old note file starts with the clean id, so saving
-                    // under the new key replaces it via save()'s own
-                    // same-prefix cleanup. The stored PDF is renamed to the
+                    // The old note file is removed by saving with
+                    // `replacing:` its old key. The stored PDF is renamed to the
                     // name adopt() would use today; if that fails, the old
                     // absolute path still resolves.
                     let want = Library.pdfStore.appendingPathComponent("\(clean).pdf")
@@ -160,7 +160,7 @@ enum Commands {
                         print("  ? \(paper.arxivID) — lookup failed, key fixed anyway")
                     }
                 }
-                Library.shared.save(paper)
+                Library.shared.save(paper, replacing: originalID == paper.arxivID ? nil : originalID)
             }
         }
         return (rekeyed, fetched, skipped)
