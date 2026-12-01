@@ -1625,6 +1625,74 @@ enum SelfTest {
         check("grading: the cache stays inside the scratch library",
               GradeCache.directory.path.hasPrefix(tempLibrary.path))
 
+        // --- a commit that cannot happen says so, and a mid-merge repo is left alone
+        //
+        // Git.commit ignored every failure. And during a merge its `add -A`
+        // marked a conflicted note resolved, conflict markers and all.
+        do {
+            let repo = tempLibrary.appendingPathComponent("commit-probe")
+            try? FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
+            func git(_ a: String...) { Git.run(a, at: repo) }
+            git("init", "-q", "-b", "main")
+            git("config", "user.email", "t@t"); git("config", "user.name", "t")
+            git("config", "commit.gpgsign", "false")
+            let note = repo.appendingPathComponent("note.md")
+            try? "base\n".write(to: note, atomically: true, encoding: .utf8)
+            check("commit: a normal commit succeeds and reports nothing",
+                  Git.commit(at: repo, message: "base") == nil
+                  && Git.run(["rev-list", "--count", "HEAD"], at: repo).output
+                      .trimmingCharacters(in: .whitespacesAndNewlines) == "1")
+
+            var failures: [String] = []
+            let observer = NotificationCenter.default.addObserver(
+                forName: Git.commitFailed, object: nil, queue: nil) { n in
+                if let m = n.object as? String { failures.append(m) }
+            }
+            // A held index.lock.
+            let lock = repo.appendingPathComponent(".git/index.lock")
+            try? "".write(to: lock, atomically: true, encoding: .utf8)
+            try? "edited\n".write(to: note, atomically: true, encoding: .utf8)
+            let locked = Git.commit(at: repo, message: "locked")
+            try? FileManager.default.removeItem(at: lock)
+            check("commit: a held index.lock is reported, not swallowed",
+                  locked != nil && failures.count == 1
+                  && ((try? String(contentsOf: Git.failureLog, encoding: .utf8)) ?? "")
+                      .contains("index.lock"),
+                  "got \(locked ?? "nil")")
+            Git.commit(at: repo, message: "edited")
+
+            // A detached HEAD: a commit there belongs to no branch.
+            let before = Git.run(["rev-parse", "HEAD"], at: repo).output
+            git("checkout", "-q", "--detach")
+            try? "detached\n".write(to: note, atomically: true, encoding: .utf8)
+            let detached = Git.commit(at: repo, message: "detached")
+            check("commit: a detached HEAD is refused and reported",
+                  detached?.contains("not on a branch") == true
+                  && Git.run(["rev-parse", "HEAD"], at: repo).output == before,
+                  "got \(detached ?? "nil")")
+            git("checkout", "-q", "--", "."); git("checkout", "-q", "main")
+
+            // A merge stopped on a conflict in the note.
+            git("checkout", "-q", "-b", "other")
+            try? "theirs\n".write(to: note, atomically: true, encoding: .utf8)
+            git("commit", "-q", "-am", "theirs")
+            git("checkout", "-q", "main")
+            try? "ours\n".write(to: note, atomically: true, encoding: .utf8)
+            git("commit", "-q", "-am", "ours")
+            git("merge", "-q", "other")
+            let merging = Git.commit(at: repo, message: "mid-merge")
+            let unmerged = Git.run(["diff", "--name-only", "--diff-filter=U"], at: repo).output
+            check("commit: mid-merge is refused and reported",
+                  merging?.contains("merge is in progress") == true,
+                  "got \(merging ?? "nil")")
+            check("commit: and the conflicted note is not marked resolved",
+                  unmerged.contains("note.md"),
+                  "add -A staged a file still full of conflict markers")
+            NotificationCenter.default.removeObserver(observer)
+            check("commit: every failure reached the app", failures.count == 3,
+                  "got \(failures.count)")
+        }
+
         model.draft = nil
         model.selectedID = nil
         try? FileManager.default.removeItem(at: tempLibrary)

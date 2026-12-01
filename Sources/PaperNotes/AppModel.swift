@@ -66,6 +66,16 @@ final class AppModel {
     private init() {}
 
     func bootstrap() {
+        // A commit that did not happen is said, not swallowed. Set on the
+        // next turn of the main queue, so the "Saved · …" the caller writes
+        // straight after the save cannot paper over it.
+        NotificationCenter.default.addObserver(forName: Git.commitFailed, object: nil,
+                                               queue: nil) { [weak self] note in
+            guard let message = note.object as? String else { return }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { self?.status = message }
+            }
+        }
         Library.shared.bootstrap()
         refresh()
         // Push on a timer rather than per note: a commit is instant and never fails,

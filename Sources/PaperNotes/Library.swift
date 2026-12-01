@@ -277,12 +277,88 @@ enum Git {
     /// limited to `.`: when the library is a folder of a larger repository,
     /// `add -A` alone stages the whole repository, and a bare `commit` takes
     /// anything already staged there — someone's half-edited web page.
-    static func commit(at url: URL, message: String) {
-        run(["add", "-A", "--", "."], at: url)
+    ///
+    /// Returns nil when it committed or there was nothing to commit, else
+    /// why not — which is also reported (see `report`). Failures used to be
+    /// ignored: a held index.lock, a merge in progress or a detached HEAD
+    /// left notes uncommitted with nothing said. Refuses outright while the
+    /// repository is mid-merge or mid-rebase, because `add -A` there would
+    /// mark a conflicted note resolved, conflict markers and all.
+    @discardableResult
+    static func commit(at url: URL, message: String) -> String? {
+        if let why = blocker(at: url) { return report("Not committed: \(why).") }
+        let add = run(["add", "-A", "--", "."], at: url)
+        guard add.status == 0 else { return report("Not committed: git add failed — \(lastLine(add.output))") }
         // Nothing staged is the normal case when a note is saved unchanged.
         let status = run(["diff", "--cached", "--quiet", "--", "."], at: url)
-        guard status.status != 0 else { return }
-        run(["commit", "-q", "-m", message, "--", "."], at: url)
+        if status.status == 0 { return nil }
+        guard status.status == 1 else {
+            return report("Not committed: git diff failed — \(lastLine(status.output))")
+        }
+        let done = run(["commit", "-q", "-m", message, "--", "."], at: url)
+        guard done.status == 0 else {
+            return report("Not committed: git commit failed — \(lastLine(done.output))")
+        }
+        return nil
+    }
+
+    /// Why committing under `url` must not happen now, or nil.
+    static func blocker(at url: URL) -> String? {
+        let dir = run(["rev-parse", "--absolute-git-dir"], at: url)
+        guard dir.status == 0 else { return "\(url.path) is not in a git repository" }
+        let gitDir = URL(fileURLWithPath: dir.output.trimmingCharacters(in: .whitespacesAndNewlines))
+        let inProgress = [("MERGE_HEAD", "a merge"), ("rebase-merge", "a rebase"),
+                          ("rebase-apply", "a rebase"), ("CHERRY_PICK_HEAD", "a cherry-pick"),
+                          ("REVERT_HEAD", "a revert")]
+        for (name, what) in inProgress
+        where FileManager.default.fileExists(atPath: gitDir.appendingPathComponent(name).path) {
+            return "\(what) is in progress in the repository — finish it, then save again"
+        }
+        guard run(["symbolic-ref", "-q", "HEAD"], at: url).status == 0 else {
+            return "HEAD is not on a branch (detached) — check out a branch, then save again"
+        }
+        return nil
+    }
+
+    /// Posted (on the main queue) with the failure as `object`, for the status line.
+    static let commitFailed = Notification.Name("PaperNotesGitCommitFailed")
+
+    /// Where commit failures are logged: Application Support, never the
+    /// notes folder (which may be a website's working tree). Under
+    /// PN_LIBROOT, beside the scratch library.
+    static var failureLog: URL {
+        (getenv("PN_LIBROOT").map { $0.pointee != 0 } ?? false ? Library.root : Library.appSupport)
+            .appendingPathComponent("git-failures.log")
+    }
+
+    /// Logs a failure, tells the app, prints it for the CLI; returns it.
+    private static func report(_ message: String) -> String {
+        let line = "\(ISO8601DateFormatter().string(from: Date())) \(message)\n"
+        let log = failureLog
+        try? FileManager.default.createDirectory(at: log.deletingLastPathComponent(),
+                                                 withIntermediateDirectories: true)
+        if let handle = try? FileHandle(forWritingTo: log) {
+            handle.seekToEndOfFile(); handle.write(Data(line.utf8)); try? handle.close()
+        } else {
+            try? line.write(to: log, atomically: true, encoding: .utf8)
+        }
+        // The selftest's scratch library is deliberately not a repository;
+        // its every save would otherwise print here.
+        if getenv("PN_LIBROOT") == nil {
+            FileHandle.standardError.write(Data("PaperNotes: \(message)\n".utf8))
+        }
+        let post = { NotificationCenter.default.post(name: commitFailed, object: message) }
+        if Thread.isMainThread { post() } else { DispatchQueue.main.async(execute: post) }
+        return message
+    }
+
+    /// git's own reason: its fatal:/error: line when there is one (the
+    /// index.lock message ends in advice, not the cause), else the last line.
+    private static func lastLine(_ output: String) -> String {
+        let lines = output.components(separatedBy: "\n")
+            .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        return lines.first { $0.hasPrefix("fatal:") || $0.hasPrefix("error:") }
+            ?? lines.last ?? "no output"
     }
 
     static var unpushedCount: Int {
