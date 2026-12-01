@@ -266,14 +266,21 @@ final class AppModel {
 
     /// ⌘S — still here, now meaning "commit this instant" rather than being
     /// the only thing standing between the words and oblivion.
+    ///
+    /// Goes through `flushDraft`, so it writes only what the editor owns (body
+    /// and verdict) onto the stored paper. Writing the whole draft undid any
+    /// rank, queue or tag change that landed after the note was opened. Then
+    /// it commits whatever autosave left uncommitted.
     func save() {
-        guard var p = draft else { return }
-        if p.readOn == nil { p.readOn = Date() }
-        Library.shared.save(p)
-        draft = p
-        status = "Saved · \(p.arxivID)"
+        guard let id = draft?.arxivID else { return }
+        flushDraft(commit: true)
+        if let stored = Library.shared.paper(withID: id) {
+            Git.commit(at: Library.root,
+                       message: "notes: \((stored.title.isEmpty ? id : stored.title).prefix(60))")
+        }
+        status = "Saved · \(id)"
         refresh()
-        select(p.arxivID)
+        select(id)
     }
 
     /// True while a `git push` is running. Push Now, the toggle and the

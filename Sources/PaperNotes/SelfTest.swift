@@ -1322,6 +1322,20 @@ enum SelfTest {
               Library.shared.paper(withID: "st-draft-a")?.queuePosition == 3,
               "writing the whole draft would undo whatever landed since it loaded")
 
+        // ⌘S is the same promise: a rank that landed after the note was
+        // opened must survive an explicit save.
+        if var r = Library.shared.paper(withID: "st-draft-a") {
+            r.appraisalRank = 7
+            Library.shared.save(r, commit: false)
+        }
+        model.draft?.body = "a fourth burst, then ⌘S"
+        model.save()
+        let afterSave = Library.shared.paper(withID: "st-draft-a")
+        check("⌘S keeps changes that landed after the note was opened",
+              afterSave?.appraisalRank == 7 && afterSave?.queuePosition == 3
+                  && afterSave?.body == "a fourth burst, then ⌘S",
+              "⌘S wrote the whole draft and reverted the rank and queue")
+
         // --- scoped recommendations
         //
         // The Next window can recommend for the whole library, one project,
