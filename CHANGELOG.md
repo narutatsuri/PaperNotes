@@ -2,6 +2,11 @@
 
 All releases of PaperNotes. Versions follow semver; each is a git tag and a GitHub release.
 
+## 1.8.0 — 2026-12-01
+
+- The notes can live in a folder of another repository; here they are in the website's repo, which now serves the reading graph from itself. The app commits only that folder.
+- PDFs stay in Application Support wherever the notes live.
+
 ## 1.7.1 — 2026-12-01
 
 - Fixed: "Recently added" now lists papers in the order they were added. It sorted by read date, which had no time of day, was cleared when a paper was queued, and changed when a note was first written.
