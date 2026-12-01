@@ -2,6 +2,11 @@
 
 All releases of PaperNotes. Versions follow semver; each is a git tag and a GitHub release.
 
+## 1.8.2 — 2026-12-01
+
+- ⌘S no longer reverts a rank, queue position or project tag that changed after the note was opened.
+- `--appraise` no longer overwrites notes, queue positions or tags edited while it was running.
+
 ## 1.8.1 — 2026-12-01
 
 - Fixed: saving or deleting a paper could delete another paper's note when one key was a prefix of the other (e.g. ACL `2021.emnlp-main.7` and `…main.70`).
