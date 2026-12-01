@@ -1693,6 +1693,41 @@ enum SelfTest {
                   "got \(failures.count)")
         }
 
+        // --- one git push at a time
+        //
+        // Push Now, the toggle and the 120 s timer could each start a push
+        // while another was still running. A fake push is held open here.
+        do {
+            final class PushProbe: @unchecked Sendable {
+                let lock = NSLock(); var calls = 0
+                let gate = DispatchSemaphore(value: 0)
+            }
+            let probe = PushProbe()
+            let fake: @Sendable () -> String? = {
+                probe.lock.lock(); probe.calls += 1; probe.lock.unlock()
+                _ = probe.gate.wait(timeout: .now() + 10)
+                return nil
+            }
+            func waitForPush() {
+                let deadline = Date().addingTimeInterval(10)
+                while model.isPushing && Date() < deadline {
+                    RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+                }
+            }
+            let first = model.startPush(count: 1, using: fake)
+            let overlapping = model.startPush(count: 1, using: fake)
+            probe.gate.signal()
+            waitForPush()
+            check("push: a second push does not start while one is running",
+                  first && !overlapping, "first \(first), second \(overlapping)")
+            let after = model.startPush(count: 1, using: fake)
+            probe.gate.signal()
+            waitForPush()
+            probe.lock.lock(); let calls = probe.calls; probe.lock.unlock()
+            check("push: and the guard lifts when it finishes",
+                  after && calls == 2 && !model.isPushing, "\(calls) pushes ran")
+        }
+
         model.draft = nil
         model.selectedID = nil
         try? FileManager.default.removeItem(at: tempLibrary)

@@ -275,8 +275,14 @@ final class AppModel {
         select(p.arxivID)
     }
 
+    /// True while a `git push` is running. Push Now, the toggle and the
+    /// 120 s timer all land here, and a slow push (the network, a credential
+    /// prompt) used to let them start a second and third one on top of it.
+    private(set) var isPushing = false
+
     func pushIfEnabled() {
         guard Prefs.pushEnabled else { return }
+        guard !isPushing else { status = "Already pushing…"; return }
         unpushed = Git.unpushedCount
         guard unpushed > 0 else { return }
         // The website reads reading-graph.json straight from this repo on
@@ -285,14 +291,26 @@ final class AppModel {
         // moved — the export is deterministic, so a quiet cycle costs nothing.
         refreshGraphExport()
         unpushed = Git.unpushedCount
-        let n = unpushed
+        startPush(count: unpushed)
+    }
+
+    /// Runs `push` off the main thread unless one is already running; returns
+    /// whether it started. `push` is a parameter so the selftest can hold a
+    /// fake one open without the network.
+    @discardableResult
+    func startPush(count n: Int,
+                   using push: @escaping @Sendable () -> String? = { Git.push() }) -> Bool {
+        guard !isPushing else { return false }
+        isPushing = true
         Task.detached {
-            let failure = Git.push()
+            let failure = push()
             await MainActor.run {
+                self.isPushing = false
                 self.status = failure ?? "Pushed \(n) commit\(n == 1 ? "" : "s")"
                 self.unpushed = Git.unpushedCount
             }
         }
+        return true
     }
 
     private func refreshGraphExport() {
