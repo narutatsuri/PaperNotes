@@ -4,10 +4,10 @@ Reading notes for papers, with a citation graph as the spine. Notes are markdown
 a git repo you own; the app is a lens over those files, never their owner.
 
 By default the library is its own repo at `~/Library/Application Support/Paper Notes`.
-It can instead be a folder of another repo. Here it is `paper-notes/` in the
-website's repo:
+It can instead be a folder of another repo — for example a `paper-notes/` folder
+in a personal website's repo:
 
-    defaults write local.papernotes libraryRoot ~/Website/narutatsuri.github.io/paper-notes
+    defaults write local.papernotes libraryRoot ~/path/to/site-repo/paper-notes
 
 The app then commits only inside that folder (never the rest of the repo's
 changes, staged or not) and does not create a repo of its own there. PDFs stay
@@ -17,42 +17,29 @@ Built 2026-08-04.
 
 ## Why this shape
 
-The problem was not capture. Capture had already been built three times:
+The problem is not capture. Reference managers, note vaults and AI summaries all
+capture papers well, and a library can still end up full of papers you forget you
+ever read. **What is missing is anything that brings a paper back.** So the design
+centres on the relation graph: a reason to return, which grows as you read. Capture
+tools decay because nothing there ever gets denser.
 
-- **Zotero** — 306 papers, 49 notes, then abandoned. Items added per month:
-  `2025-12: 179 → 2026-01: 51 → 02: 38 → 03: 12 → 04: 26 → nothing after 13 April.`
-- **Obsidian** — a vault registered in December, dormant.
-- An **AI summary pipeline** — a careful rubric (GOLD/SOLID/MIXED/THIN/GARBAGE,
-  "if a value is not in the paper write *not reported*") that produced 80 summaries
-  for 88 papers, and works.
-
-306 captured papers, and still "I forget I even read it." **What was missing was
-anything that brings a paper back.** So the design centres on the relation graph: a
-reason to return, which grows as you read. Capture tools decay because nothing there
-ever gets denser.
-
-The summaries stay useful for triage — deciding what to read. They are deliberately
-not the note.
+Summaries are useful for triage — deciding what to read. They are deliberately not
+the note.
 
 ## The citation graph, and why it comes from PDFs
 
-A connectedpapers-style graph needs reference lists. The free APIs do not have them
-for the papers actually being read:
+A connectedpapers-style graph needs reference lists. The free APIs often do not have
+them for recent papers: OpenAlex's `referenced_works` is well populated for older
+published work (over a hundred entries for a well-known 2020 paper) and empty for
+the recent arXiv preprints we tried.
 
-| Paper | OpenAlex `referenced_works` |
-|---|---|
-| GPT-3 (2020) | 127 |
-| Geometry of Truth (2023) | **0** |
-| `2412.04984` (Dec 2024) | **0** |
-| `2510.23966` (Oct 2025) | **0** |
-
-Reference lists exist only for older published work; every recent arXiv preprint
-returns nothing. Semantic Scholar *does* index preprint references but rate-limits
+Reference lists exist only for older published work; recent arXiv preprints return
+nothing. Semantic Scholar *does* index preprint references but rate-limits
 unauthenticated callers (`429`).
 
 So references are extracted from the PDFs, via PDFKit, with no dependency and no API.
-Measured over 82 AI-safety PDFs: **median 19 references per paper, zero papers
-yielding none, 1,911 edges total.**
+Measured over a library of about 80 PDFs: **median 19 references per paper, zero
+papers yielding none, about 1,900 edges total.**
 
 One trap worth recording: matching only the literal `arXiv:` form finds a small
 fraction of citations, because many papers cite by URL. The pattern must also accept
@@ -87,7 +74,7 @@ the panel reads as a list of papers, not a list of reasons.
 `LSHandlerRank` is `Alternate` on purpose — Preview stays the default PDF handler,
 because reading happens there and this app only wants the file.
 
-With **three displays** attached, no automatic arrangement is right, so
+With **several displays** attached, no automatic arrangement is right, so
 `placeNotesAwayFrom` only moves the window when it would otherwise share a screen
 with Preview. It finds Preview's screen through `CGWindowListCopyWindowInfo`, which
 needs no Accessibility permission. `⌃⌘D` moves the window on manually.
@@ -153,7 +140,7 @@ paper is a question about that paper.
 ## Blog posts and web pages
 
 Any non-arXiv URL pasted into the add sheet becomes an entry: keyed by the
-URL's slug ("lesswrong-astra-and-fable-still-hack-on"), with the page's own
+URL's slug ("lesswrong-why-we-should-measure-the-thing"), with the page's own
 title, authors and publication date, `venue` set to the host, and the URL in
 the frontmatter (`url:`) so the entry links back to its source. LessWrong,
 the Alignment Forum and the EA Forum are read through their GraphQL API —
@@ -217,18 +204,17 @@ Commit per note (instant; a commit that cannot happen — a held `index.lock`, a
 merge or rebase in progress, a detached HEAD — is refused or reported in the
 status line and `~/Library/Application Support/Paper Notes/git-failures.log`,
 never swallowed); push on a 120-second timer, one push at a time (needs the
-network, should not sit between you and the next thought). Auth is the `osxkeychain`
-helper over HTTPS, the same path the existing website repo uses — the SSH key on this
-machine is rejected by GitHub and is not involved.
+network, should not sit between you and the next thought). Pushing uses whatever
+git credentials the repo already has (for example the `osxkeychain` helper over
+HTTPS).
 
-**Pushing publishes the notes, in full.** The library is `paper-notes/` in the
-public `narutatsuri.github.io` repo, and the site is served from that repo
-with `.nojekyll`, so everything committed there is public twice over: on GitHub,
-and as plain files at `https://narutatsuri.github.io/paper-notes/…`. That is
-intended. It covers every note file whole — the body (Summary *and*
+**If the repo is public, pushing publishes the notes, in full.** When the library
+is a folder of a website repo served with `.nojekyll`, everything committed there
+is public twice over: on GitHub, and as plain files on the site. That covers
+every note file whole — the body (Summary *and*
 Questions/Comments, i.e. what you did not understand), and the frontmatter:
 verdicts, appraisals and their notes, ranks, project tags, queue positions,
-star/archive flags, and the absolute `pdf:` path on this Mac — plus
+star/archive flags, and the absolute `pdf:` path on your Mac — plus
 `projects.txt`, `RECOMMENDATIONS.md`, `trusted-authors.txt`, `README.md`,
 `arxiv-categories.txt` and `reading-graph.json`. Not published: the PDFs
 (git-ignored, and stored in Application Support anyway) and the grader's cache
@@ -253,8 +239,8 @@ are deduplicated.
 **Observed, not asserted** — reference extraction and edge density over whatever PDFs
 are actually on disk.
 
-That split exists because an earlier version asserted edge density over
-`~/Downloads/ai_safety_papers`, and broke the moment those folders were reorganised —
+That split exists because an earlier version asserted edge density over a folder
+of downloaded PDFs, and broke the moment that folder was reorganised —
 7 unrelated PDFs legitimately produce almost no edges. It was testing the reading
 pile, not the code. Density is a property of what you read; correctness is not.
 
@@ -267,12 +253,12 @@ pile, not the code. Density is a property of what you read; correctness is not.
 - **Reference recall.** Extraction only matches arXiv ids. Papers cited by title or
   DOI alone are invisible to the graph, which is part of why a young library looks
   sparse.
-- **Backlog import.** 88 + 37 PDFs and 306 Zotero items are untouched by design;
-  the loop should prove itself on new reading first.
+- **Backlog import.** Papers from other tools are not imported by design; the loop
+  should prove itself on new reading first.
 
 ## The graph window
 
-`⌘G` opens it in a window of its own — with three displays it earns a screen next to
+`⌘G` opens it in a window of its own — with several displays it earns a screen next to
 the PDF and the notes. Nodes are papers, filled where a note exists and hollow where
 the paper is only catalogued; radius grows with degree. Selecting a node dims
 everything not adjacent to it, and clicking one selects that paper in the main window.
@@ -307,9 +293,9 @@ preview panes survive it.
 
 ## The website graph
 
-The notes page of narutatsuri.github.io fetches `paper-notes/reading-graph.json`
-from the site itself: the library is a folder of the website's repo, so the
-site's graph updates when the notes are pushed. The app regenerates the file just
+When the library is a folder of a website's repo, the site can fetch
+`paper-notes/reading-graph.json` from itself, so its graph updates when the notes
+are pushed. The app regenerates the file just
 before any push that carries changes and commits it only when its bytes
 moved; the export is deterministic, so quiet cycles cost nothing. A push also
 publishes any other unpushed commits in the website repo, and each push
@@ -339,7 +325,7 @@ rather than scrambling.
 
 ## Seeing the layout without screen recording
 
-Screen recording is not permitted on this machine, so `screencapture` fails and every
+Where screen recording is not permitted, `screencapture` fails and every
 layout bug — the title overlapping the note, the editor pushed off the top — was
 invisible to every other check. `ImageRenderer` rasterises SwiftUI offscreen and needs
 no permission:
@@ -362,8 +348,8 @@ Passing a height of `0` switches it from rendering to **measuring**: it walks ev
 paper in the library and prints the height the editor demands for each.
 
 ```
-2512.20798  515 pt   1 relation(s)
-2312.16730  474 pt   0 relation(s)     <- 41pt shorter
+2501.00001  515 pt   1 relation(s)
+2501.00002  474 pt   0 relation(s)     <- 41pt shorter
 spread across papers: 41 pt
 UNSTABLE - the pane resizes when you click a different paper
 ```

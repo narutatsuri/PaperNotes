@@ -20,7 +20,7 @@ All releases of PaperNotes. Versions follow semver; each is a git tag and a GitH
 
 ## 1.8.0 — 2026-12-01
 
-- The notes can live in a folder of another repository; here they are in the website's repo, which now serves the reading graph from itself. The app commits only that folder.
+- The notes can live in a folder of another repository (for example a website's repo, which can then serve the reading graph itself). The app commits only that folder.
 - PDFs stay in Application Support wherever the notes live.
 
 ## 1.7.1 — 2026-12-01
