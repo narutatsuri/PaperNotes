@@ -9,7 +9,7 @@ struct RecommendCommand: View {
     }
 }
 
-/// What to read next. Its own window, like the graph — with three displays it can
+/// What to read next. Its own window, like the graph — with several displays it can
 /// sit beside the notes rather than replacing them.
 struct RecommendationsView: View {
     @Bindable var model: AppModel

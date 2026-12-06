@@ -30,7 +30,7 @@ enum Reading {
         return nil
     }
 
-    /// Moves our window to a screen the reader isn't using. With three displays a
+    /// Moves our window to a screen the reader isn't using. With several displays a
     /// fixed rule would be a guess, so this only avoids the one Preview occupies.
     static func placeNotesAwayFrom(readerApp: String = "Preview") {
         guard NSScreen.screens.count > 1,

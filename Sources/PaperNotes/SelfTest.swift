@@ -364,7 +364,7 @@ enum SelfTest {
             Git.run(["add", "index.html"], at: repo)
             try? "unstaged".write(to: draft, atomically: true, encoding: .utf8)
             try? "v2".write(to: note, atomically: true, encoding: .utf8)
-            Git.ensureRepo(at: lib, remote: "https://example.invalid/x.git")
+            Git.ensureRepo(at: lib)
             Git.commit(at: lib, message: "notes: x")
             let changed = Git.run(["show", "--name-only", "--format=", "HEAD"], at: repo).output
                 .split(separator: "\n").map(String.init)
@@ -1206,8 +1206,6 @@ enum SelfTest {
         // silently skips is worse than one that looks somewhere else.
         let home = FileManager.default.homeDirectoryForCurrentUser
         let candidates = [
-            home.appendingPathComponent("Downloads/ai_safety_papers"),
-            home.appendingPathComponent("Downloads/papers_to_skim"),
             home.appendingPathComponent("Downloads"),
             home.appendingPathComponent("Papers")
         ]

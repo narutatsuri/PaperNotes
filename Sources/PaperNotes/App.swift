@@ -147,7 +147,7 @@ struct PaperNotesApp: App {
         }
         .defaultSize(width: 1120, height: 700)
 
-        // Its own window on purpose: with three displays, the graph earns a screen
+        // Its own window on purpose: with several displays, the graph earns a screen
         // of its own next to the PDF and the notes.
         Window("Citation Graph", id: WindowID.graph) {
             GraphView(model: model)

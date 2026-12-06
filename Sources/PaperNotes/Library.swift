@@ -94,7 +94,6 @@ final class Library {
         }
         return destination.path
     }
-    nonisolated static let remote = "https://github.com/narutatsuri/paper-notes.git"
 
     private(set) var papers: [Paper] = []
 
@@ -127,7 +126,7 @@ final class Library {
         if !fm.fileExists(atPath: ignore.path) {
             try? "pdfs/\n.DS_Store\n".write(to: ignore, atomically: true, encoding: .utf8)
         }
-        Git.ensureRepo(at: Self.root, remote: Self.remote)
+        Git.ensureRepo(at: Self.root)
         reload()
     }
 
@@ -259,17 +258,15 @@ enum Git {
         return URL(fileURLWithPath: r.output.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
-    static func ensureRepo(at url: URL, remote: String) {
-        // A folder inside another repository (the website's) belongs to that
+    /// Makes the library a git repo if it is not inside one. No remote is
+    /// added: pushing goes wherever the user points `origin`.
+    static func ensureRepo(at url: URL) {
+        // A folder inside another repository (a website's, say) belongs to that
         // repository: no nested repo of its own, and its remote is not ours.
         if let top = toplevel(of: url) {
             guard top.resolvingSymlinksInPath().path == url.resolvingSymlinksInPath().path else { return }
         } else {
             run(["init", "-b", "main"], at: url)
-        }
-        let existing = run(["remote", "get-url", "origin"], at: url)
-        if existing.status != 0 {
-            run(["remote", "add", "origin", remote], at: url)
         }
     }
 
