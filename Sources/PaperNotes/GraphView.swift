@@ -173,13 +173,18 @@ struct GraphView: View {
 
     /// Scroll-wheel zoom. SwiftUI has no scroll modifier on macOS, and a *local*
     /// NSEvent monitor sees only this app's events, so it needs no permission.
+    /// Scoped to the Citation Graph window so scrolling notes or the sidebar in
+    /// the main window never zooms the graph in the background.
     private func installScrollZoom() {
         removeScrollZoom()
         scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in
+            let isGraph = event.window?.identifier?.rawValue.contains(WindowID.graph) == true
+                || event.window?.title == "Citation Graph"
+            guard isGraph else { return event }
             let factor = 1 + event.scrollingDeltaY * 0.006
             scale = min(4, max(0.25, scale * factor))
             magnifyBase = scale
-            return event
+            return nil
         }
     }
 

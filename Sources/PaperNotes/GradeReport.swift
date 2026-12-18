@@ -112,7 +112,7 @@ enum GradeCache {
         let size = (try? FileManager.default
             .attributesOfItem(atPath: paper.resolvedPDF?.path ?? paper.pdfPath)[.size] as? Int) ?? 0
         let material = [promptVersion, paper.arxivID, paper.pdfPath,
-                        String(size ?? 0), paper.body].joined(separator: "\u{1}")
+                        String(size), paper.body].joined(separator: "\u{1}")
         let digest = SHA256.hash(data: Data(material.utf8))
         return digest.map { String(format: "%02x", $0) }.joined()
     }

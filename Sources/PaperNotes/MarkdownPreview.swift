@@ -27,6 +27,7 @@ struct MarkdownPreview: NSViewRepresentable {
             return view
         }
         // Read access to the enclosing directory, so katex.min.js and the fonts resolve.
+        context.coordinator.renderURL = html
         view.loadFileURL(html, allowingReadAccessTo: html.deletingLastPathComponent())
         return view
     }
@@ -54,6 +55,7 @@ struct MarkdownPreview: NSViewRepresentable {
 
     final class Coordinator: NSObject, WKNavigationDelegate {
         var pending: String = ""
+        var renderURL: URL?
         private var ready = false
         private weak var view: WKWebView?
 
@@ -61,6 +63,30 @@ struct MarkdownPreview: NSViewRepresentable {
             ready = true
             view = webView
             flush(into: webView)
+        }
+
+        /// Clicking a link inside your own notes opens it in the browser rather
+        /// than navigating the preview pane away from `render.html`.
+        func webView(_ webView: WKWebView,
+                     decidePolicyFor navigationAction: WKNavigationAction,
+                     decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+            if let url = navigationAction.request.url,
+               let scheme = url.scheme?.lowercased(),
+               scheme == "http" || scheme == "https" {
+                NSWorkspace.shared.open(url)
+                decisionHandler(.cancel)
+                return
+            }
+            decisionHandler(.allow)
+        }
+
+        /// Reloads `render.html` if WebKit's content process dies, instead of
+        /// leaving the preview permanently blank.
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            ready = false
+            if let url = renderURL {
+                webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
+            }
         }
 
         /// Held until the page has loaded, otherwise the first keystrokes are lost.
