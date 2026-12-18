@@ -1872,6 +1872,70 @@ enum SelfTest {
             Library.shared.delete(webPaper)
             check("web archive: deleting the entry removes its saved HTML file",
                   webPaper.resolvedHTML == nil)
+
+            // Video/poster, entity-quoted CSS url(&quot;...&quot;) with #fragment,
+            // external SVG <use> sprites, and Mode A script preservation.
+            let fakeMP4 = Data([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70])
+            let fakeSprite = Data("<svg xmlns=\"http://www.w3.org/2000/svg\"><symbol id=\"star\" viewBox=\"0 0 16 16\"><circle r=\"5\"/></symbol></svg>".utf8)
+            let fakeJS = Data("window.ready = true;".utf8)
+            let richAssets: [String: (Data, String)] = [
+                "https://example.org/vid/demo.mp4": (fakeMP4, "video/mp4"),
+                "https://example.org/vid/cover.jpg": (fakePNG, "image/jpeg"),
+                "https://example.org/icons/sprite.svg": (fakeSprite, "image/svg+xml"),
+                "https://example.org/lib/anim.js": (fakeJS, "text/javascript"),
+            ]
+            let richFetcher: WebArchive.Fetcher = { url in
+                richAssets[url.absoluteString].map { ($0.0, $0.1) }
+            }
+            let filler = String(repeating: "Research prose about alignment and generalization. ", count: 12)
+            let richHTML = """
+            <!DOCTYPE html>
+            <html><head><title>Interactive Essay</title>
+              <script defer src="/lib/anim.js" integrity="sha384-abc" onload="startAnim()"></script>
+              <script src="https://www.googletagmanager.com/gtag/js?id=G-123"></script>
+            </head><body>
+              <p>\(filler)</p>
+              <canvas id="c1"></canvas>
+              <video src="/vid/demo.mp4" poster="/vid/cover.jpg"></video>
+              <div style="mask-image: url(&quot;/icons/sprite.svg#star&quot;)"></div>
+              <svg><use href="/icons/sprite.svg#star"></use></svg>
+              <script>requestAnimationFrame(function(){});</script>
+            </body></html>
+            """
+            check("web archive: detects self-contained interactive page for script preservation",
+                  WebArchive.shouldPreserveScripts(in: richHTML)
+                  && !WebArchive.shouldPreserveScripts(in: richHTML + "<div id=\"__next\"></div>")
+                  && !WebArchive.shouldPreserveScripts(in: richHTML + "<script src=\"https://cdn/mathjax.js\"></script>"))
+
+            var richOut = ""
+            var richDone = false
+            Task { @MainActor in
+                richOut = await WebArchive.inlineAssets(html: richHTML,
+                                                        baseURL: pageURL,
+                                                        sourceURL: pageURL,
+                                                        preserveScripts: true,
+                                                        fetcher: richFetcher)
+                richDone = true
+            }
+            let richDeadline = Date().addingTimeInterval(10)
+            while !richDone && Date() < richDeadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            }
+            check("web archive: video src and poster are inlined as data URIs",
+                  richOut.contains("data:video/mp4;base64,")
+                  && richOut.contains("poster=\"data:image/jpeg;base64,")
+                  && !richOut.contains("/vid/demo.mp4") && !richOut.contains("/vid/cover.jpg"))
+            check("web archive: entity-quoted CSS url(&quot;...#frag&quot;) extracts standalone SVG icon",
+                  richOut.contains("data:image/svg+xml;base64,")
+                  && !richOut.contains("/icons/sprite.svg"))
+            check("web archive: external SVG <use> sprite is embedded locally",
+                  richOut.contains("id=\"pn-sprite-1\"") && richOut.contains("href=\"#pn-sprite-1\""))
+            check("web archive: Mode A inlines library scripts as data URIs with defer/onload and drops trackers",
+                  richOut.contains("data:text/javascript;base64,")
+                  && richOut.contains("defer") && richOut.contains("onload=\"startAnim()\"")
+                  && !richOut.contains("integrity=")
+                  && !richOut.contains("googletagmanager")
+                  && richOut.contains("requestAnimationFrame"))
         }
 
         // --- audited bug regressions

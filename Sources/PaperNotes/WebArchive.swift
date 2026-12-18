@@ -10,19 +10,24 @@ import WebKit
 /// Pipeline:
 /// 1. LessWrong / Alignment Forum / EA Forum use their public GraphQL API's
 ///    `contents.html`, wrapped in a clean readable HTML5 shell.
-/// 2. All other sites render in an offscreen `WKWebView` (when available) so
-///    client-side JS (Distill, KaTeX/MathJax, Next.js, `<canvas>`, Shadow DOM,
-///    CSS-in-JS) finishes before serialization; falls back to `URLSession` HTML.
-/// 3. Swift inlines all external stylesheets (with recursive `@import` and CSS
-///    `url(...)` fonts/images), `<img src>`, SVG `<image>`, and favicons as
-///    `<style>` blocks and `data:` URIs, strips `<script>` / CSP / `<base>`, and
-///    keeps `#anchor` links local while absolutising relative hyperlinks.
+/// 2. Interactive/animated non-SPA pages (e.g. Canvas/SVG animations, Distill
+///    articles with clickable tabs) are archived from pristine HTML with local/
+///    library `<script src>` inlined as `data:text/javascript;base64,…` (keeping
+///    `defer` and `onload` intact) so animations and widgets stay live offline.
+/// 3. SPAs (Next.js/Nuxt/etc.), MathJax pages, and static blogs render in an
+///    offscreen `WKWebView` that scrolls through the entire page to trigger
+///    `IntersectionObserver`, lazy images, and reveal animations before
+///    serializing live DOM + `<canvas>` snapshots + Declarative Shadow DOM.
+/// 4. Swift inlines all external stylesheets (with recursive `@import` and CSS
+///    `url(...)` fonts/images/SVG stacks), `<img>` (and lazy `data-src`),
+///    `<video>`/`<audio>`/`<source>`/`poster`, SVG `<image>` and external SVG
+///    `<use>` sprites, and favicons as `<style>` blocks and `data:` URIs.
 enum WebArchive {
     typealias Fetcher = @Sendable (URL) async -> (data: Data, mimeType: String?)?
 
-    /// Maximum single embedded asset size (15 MB) so a stray video/huge binary
-    /// cannot blow up memory or disk.
-    static let maxAssetBytes = 15 * 1024 * 1024
+    /// Maximum single embedded asset size (30 MB) so explainer MP4 animations
+    /// embed cleanly while stray multi-hundred-MB downloads are bounded.
+    static let maxAssetBytes = 30 * 1024 * 1024
 
     /// Safe filename stem for a library key (`arxivID`), preventing path traversal.
     static func safeName(for id: String) -> String {
@@ -94,34 +99,72 @@ enum WebArchive {
             }
             if let meta, let bodyHTML = meta.bodyHTML, !bodyHTML.isEmpty {
                 let doc = forumMagnumDocument(result: meta, url: url)
-                return await inlineAssets(html: doc, baseURL: url, sourceURL: url, fetcher: fetch)
+                return await inlineAssets(html: doc, baseURL: url, sourceURL: url,
+                                          preserveScripts: false, fetcher: fetch)
             }
         }
 
-        // 2. General web page: render live DOM in WKWebView when available so
-        //    JS-rendered frameworks (Distill, Next.js, KaTeX/MathJax, canvas,
-        //    Shadow DOM, CSS-in-JS) are captured faithfully.
-        var rawHTML: String?
+        // 2. Fetch raw HTML first to inspect whether this is a self-contained
+        //    interactive/animated page (Mode A) or an SPA / MathJax / static page (Mode B).
+        let fetchedRaw: String? = await fetch(url).flatMap { decodeHTML($0.data) }
+
+        if let raw = fetchedRaw, shouldPreserveScripts(in: raw) {
+            return await inlineAssets(html: raw, baseURL: url, sourceURL: url,
+                                      preserveScripts: true, fetcher: fetch)
+        }
+
+        // 3. Full-scroll WKWebView capture for SPAs, MathJax, and static blogs.
+        var renderedHTML: String?
         var baseURL = url
 
         if useWebView {
             if let rendered = await renderInWebView(url) {
-                rawHTML = rendered.html
+                renderedHTML = rendered.html
                 baseURL = rendered.baseURL
             }
         }
 
-        // Fallback to direct HTTP fetch if WKWebView wasn't used or failed.
-        if rawHTML == nil {
-            if let fetched = await fetch(url),
-               let decoded = decodeHTML(fetched.data) {
-                rawHTML = decoded
-                baseURL = url
-            }
+        let html = renderedHTML ?? fetchedRaw
+        guard let html, !html.isEmpty else { return nil }
+        return await inlineAssets(html: html, baseURL: baseURL, sourceURL: url,
+                                  preserveScripts: false, fetcher: fetch)
+    }
+
+    /// True when raw HTML is a complete, non-SPA page with self-contained
+    /// client-side animations or interactive figures (e.g. `<canvas>` animations,
+    /// SVG draw-on effects, Distill articles with clickable tabs) whose scripts
+    /// should be inlined and kept alive offline rather than flattened.
+    static func shouldPreserveScripts(in html: String) -> Bool {
+        let lower = html.lowercased()
+        guard lower.contains("<body"), lower.contains("<title") else { return false }
+
+        // SPA frameworks break on file:// routing and dynamic chunk imports.
+        let spaMarkers = [
+            "/_next/static/", "id=\"__next\"", "id='__next'",
+            "/_nuxt/", "window.__nuxt__", "___gatsby",
+            "sveltekit", "ng-version="
+        ]
+        if spaMarkers.contains(where: { lower.contains($0) }) { return false }
+
+        // External ES modules and MathJax dynamically load chunks/fonts over HTTP.
+        for tag in allMatches(in: html, pattern: #"<script\b[^>]*>"#) {
+            let src = (attribute("src", in: tag) ?? "").lowercased()
+            let type = (attribute("type", in: tag) ?? "").lowercased()
+            if src.contains("mathjax") { return false }
+            if type == "module" && !src.isEmpty { return false }
         }
 
-        guard let html = rawHTML, !html.isEmpty else { return nil }
-        return await inlineAssets(html: html, baseURL: baseURL, sourceURL: url, fetcher: fetch)
+        // Ensure the raw HTML already carries real prose (not an empty SPA mount).
+        let stripped = replaceRegex(in: html, pattern: #"<script\b[^>]*>[\s\S]*?</script\s*>"#, with: "")
+        let noStyle = replaceRegex(in: stripped, pattern: #"<style\b[^>]*>[\s\S]*?</style\s*>"#, with: "")
+        let visibleText = replaceRegex(in: noStyle, pattern: #"<[^>]+>"#, with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard visibleText.count >= 400 else { return false }
+
+        // Only preserve scripts when the page actually has interactive or animated
+        // content that benefits from live client-side JS.
+        let interactiveMarkers = ["<canvas", "requestanimationframe", "role=\"tab\"", "role='tab'", "<d-article"]
+        return interactiveMarkers.contains(where: { lower.contains($0) })
     }
 
     // MARK: - ForumMagnum standalone HTML shell
@@ -245,9 +288,9 @@ enum WebArchive {
         return await loader.capture(url)
     }
 
-    /// Loads a URL in a hidden WKWebView, waits for dynamic JS/math/Distill
-    /// content to render, snapshots canvases and shadow DOM, and returns the
-    /// serialized HTML alongside the page's final base URI.
+    /// Loads a URL in a hidden WKWebView, scrolls through the entire page so
+    /// lazy images, `IntersectionObserver` illustrations, and MathJax finish
+    /// rendering, snapshots canvases and shadow DOM, and returns serialized HTML.
     @MainActor
     private final class WebViewCapture: NSObject, WKNavigationDelegate {
         private var webView: WKWebView?
@@ -287,10 +330,30 @@ enum WebArchive {
 
             guard loaded else { return nil }
 
-            // Promote lazy images and let client-side rendering (Distill, KaTeX,
-            // MathJax, charts) finish before snapshotting the DOM.
+            // Promote lazy images, then scroll down the page to trigger
+            // IntersectionObserver, lazy media, and reveal animations.
             _ = try? await view.evaluateJavaScript(Self.prepareScript)
-            try? await Task.sleep(for: .milliseconds(1400))
+            let scrollHeight = (try? await view.evaluateJavaScript(
+                "Math.max(document.body ? document.body.scrollHeight : 0, document.documentElement.scrollHeight || 0)"
+            ) as? Double) ?? 900
+            let step = max(650.0, scrollHeight / 30.0)
+            var y = 0.0
+            while y < scrollHeight {
+                y = min(scrollHeight, y + step)
+                _ = try? await view.evaluateJavaScript("window.scrollTo(0, \(Int(y))); true;")
+                try? await Task.sleep(for: .milliseconds(110))
+            }
+            try? await Task.sleep(for: .milliseconds(600))
+            _ = try? await view.evaluateJavaScript("window.scrollTo(0, 0); true;")
+
+            // Wait for any triggered images to finish loading (up to 3s).
+            for _ in 0..<15 {
+                let pending = (try? await view.evaluateJavaScript(
+                    "Array.from(document.images).filter(function(i){ return i.src && !i.complete; }).length"
+                ) as? Int) ?? 0
+                if pending == 0 { break }
+                try? await Task.sleep(for: .milliseconds(200))
+            }
 
             guard let raw = try? await view.evaluateJavaScript(Self.serializeScript) as? String,
                   let data = raw.data(using: .utf8),
@@ -387,7 +450,7 @@ enum WebArchive {
             });
 
             // 4. Serialize open Shadow DOM via Declarative Shadow DOM so Web Components
-            //    (e.g. Distill) render offline with zero JS.
+            //    render offline with zero JS.
             function inlineShadowRoots(root) {
                 var els = root.querySelectorAll('*');
                 for (var i = 0; i < els.length; i++) {
@@ -453,7 +516,7 @@ enum WebArchive {
         guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
             return nil
         }
-        var req = URLRequest(url: url, timeoutInterval: 15)
+        var req = URLRequest(url: url, timeoutInterval: 20)
         req.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 "
                      + "(KHTML, like Gecko) Version/18.0 Safari/605.1.15",
                      forHTTPHeaderField: "User-Agent")
@@ -482,19 +545,21 @@ enum WebArchive {
         }
 
         func get(_ url: URL) async -> (data: Data, mime: String)? {
-            if let cached = store[url] { return cached }
-            guard let got = await fetcher(url), got.data.count <= WebArchive.maxAssetBytes else {
-                store[url] = nil
+            // Strip #fragment before fetching so sprite/stack URLs deduplicate.
+            let key = Self.withoutFragment(url)
+            if let cached = store[key] { return cached }
+            guard let got = await fetcher(key), got.data.count <= WebArchive.maxAssetBytes else {
+                store[key] = nil
                 return nil
             }
-            let mime = WebArchive.resolveMIME(reported: got.mimeType, url: url, data: got.data)
+            let mime = WebArchive.resolveMIME(reported: got.mimeType, url: key, data: got.data)
             let value = (got.data, mime)
-            store[url] = value
+            store[key] = value
             return value
         }
 
         func prefetch(_ urls: [URL], maxConcurrent: Int = 8) async {
-            let unique = Array(Set(urls)).filter { store[$0] == nil }
+            let unique = Array(Set(urls.map(Self.withoutFragment))).filter { store[$0] == nil }
             guard !unique.isEmpty else { return }
             await withTaskGroup(of: Void.self) { group in
                 var iterator = unique.makeIterator()
@@ -510,15 +575,36 @@ enum WebArchive {
                 }
             }
         }
+
+        private static func withoutFragment(_ url: URL) -> URL {
+            guard var comps = URLComponents(url: url, resolvingAgainstBaseURL: true),
+                  comps.fragment != nil else { return url }
+            comps.fragment = nil
+            return comps.url ?? url
+        }
+    }
+
+    private static let trackingHosts = [
+        "googletagmanager.com", "google-analytics.com", "doubleclick.net",
+        "cloudflareinsights.com", "plausible.io", "stats.wp.com",
+        "connect.facebook.net", "platform.twitter.com", "disqus.com",
+        "hotjar.com", "segment.com", "intercom.io", "clarity.ms",
+        "s0.wp.com"
+    ]
+
+    private static func isTrackingURL(_ url: URL) -> Bool {
+        guard let host = url.host?.lowercased() else { return false }
+        return trackingHosts.contains { host == $0 || host.hasSuffix("." + $0) }
     }
 
     /// Rewrites `html` into a self-contained single HTML file by inlining external
-    /// stylesheets, CSS `@import` and `url(...)` assets, `<img>` / SVG `<image>` /
-    /// favicons, stripping `<script>` / CSP / `<base>`, and absolutising relative
-    /// links while keeping `#anchor` fragments local.
+    /// stylesheets, CSS `@import` and `url(...)` assets, `<img>`, `<video>`/`<audio>`/
+    /// `poster`, SVG `<image>` and external SVG `<use>` sprites, favicons, and
+    /// (when `preserveScripts` is true) non-tracking `<script src>` as data URIs.
     static func inlineAssets(html rawHTML: String,
                              baseURL initialBase: URL,
                              sourceURL: URL? = nil,
+                             preserveScripts: Bool = false,
                              fetcher: @escaping Fetcher = defaultFetcher) async -> String {
         let cache = AssetCache(fetcher: fetcher)
         var html = rawHTML
@@ -533,9 +619,7 @@ enum WebArchive {
             html = replaceRegex(in: html, pattern: #"<base\b[^>]*>"#, with: "")
         }
 
-        // Strip scripts, CSP metas, and network-only link hints.
-        html = replaceRegex(in: html, pattern: #"<script\b[^>]*>[\s\S]*?</script\s*>"#, with: "")
-        html = replaceRegex(in: html, pattern: #"<script\b[^>]*/>"#, with: "")
+        // Strip CSP metas, network-only link hints, and third-party tracking/social iframes.
         html = replaceRegex(in: html,
                             pattern: #"<meta\b[^>]*http-equiv\s*=\s*["']?content-security-policy["']?[^>]*>"#,
                             with: "")
@@ -544,6 +628,55 @@ enum WebArchive {
                 .split(whereSeparator: \.isWhitespace).map(String.init)
             let drop = ["preload", "modulepreload", "prefetch", "dns-prefetch", "preconnect"]
             return rel.contains(where: { drop.contains($0) }) ? "" : tag
+        }
+        html = replaceMatches(in: html, pattern: #"<iframe\b[^>]*>[\s\S]*?</iframe\s*>"#) { tag in
+            let lower = tag.lowercased()
+            if lower.contains("facebook") || lower.contains("twitter") || lower.contains("doubleclick")
+                || lower.contains("googletagmanager") || lower.contains("visibility: hidden") {
+                return ""
+            }
+            return tag
+        }
+
+        // Handle <script> tags: either inline external scripts as data: URIs (preserving
+        // defer/onload/execution order for animations & widgets) or strip all scripts.
+        if preserveScripts {
+            var scriptURLs: [URL] = []
+            for tag in allMatches(in: html, pattern: #"<script\b[^>]*>"#) {
+                if let src = attribute("src", in: tag),
+                   !src.lowercased().hasPrefix("data:"),
+                   let u = resolveURL(src, relativeTo: effectiveBase),
+                   !isTrackingURL(u) {
+                    scriptURLs.append(u)
+                }
+            }
+            await cache.prefetch(scriptURLs)
+
+            html = await replaceMatchesAsync(in: html,
+                                             pattern: #"<script\b[^>]*>[\s\S]*?</script\s*>"#) { block in
+                guard let openEnd = block.range(of: ">") else { return block }
+                let openTag = String(block[..<openEnd.upperBound])
+                guard let src = attribute("src", in: openTag) else {
+                    // Inline script: drop pure analytics snippets, keep local animations/widgets.
+                    let lower = block.lowercased()
+                    if lower.contains("gtag(") || lower.contains("google-analytics")
+                        || lower.contains("googletagmanager") || lower.contains("fbq(") {
+                        return ""
+                    }
+                    return block
+                }
+                guard !src.lowercased().hasPrefix("data:"),
+                      let u = resolveURL(src, relativeTo: effectiveBase) else { return block }
+                if isTrackingURL(u) { return "" }
+                guard let asset = await cache.get(u) else { return "" }
+                let dataURI = makeDataURI(data: asset.data, mime: "text/javascript")
+                var updatedOpen = setAttribute("src", to: dataURI, in: openTag)
+                updatedOpen = removeAttributes(["integrity", "crossorigin"], in: updatedOpen)
+                return updatedOpen + "</script>"
+            }
+        } else {
+            html = replaceRegex(in: html, pattern: #"<script\b[^>]*>[\s\S]*?</script\s*>"#, with: "")
+            html = replaceRegex(in: html, pattern: #"<script\b[^>]*/>"#, with: "")
         }
 
         // 1. Collect & prefetch external stylesheets and icons.
@@ -608,7 +741,8 @@ enum WebArchive {
             return openTag + safeCSS + closeTag
         }
 
-        // 3. Prefetch all <img>, SVG <image>, and inline style="...url(...)..." assets in parallel.
+        // 3. Prefetch all <img>, <video>, <audio>, <source>, SVG <image>, SVG <use>,
+        //    and inline style="...url(...)..." assets in parallel.
         var mediaURLs: [URL] = []
         for tag in allMatches(in: html, pattern: #"<img\b[^>]*>"#) {
             if let raw = bestImageURL(in: tag),
@@ -617,9 +751,38 @@ enum WebArchive {
                 mediaURLs.append(u)
             }
         }
+        for tag in allMatches(in: html, pattern: #"<video\b[^>]*>"#) {
+            if let src = attribute("src", in: tag), !src.lowercased().hasPrefix("data:"),
+               let u = resolveURL(src, relativeTo: effectiveBase) {
+                mediaURLs.append(u)
+            }
+            if let poster = attribute("poster", in: tag), !poster.lowercased().hasPrefix("data:"),
+               let u = resolveURL(poster, relativeTo: effectiveBase) {
+                mediaURLs.append(u)
+            }
+        }
+        for tag in allMatches(in: html, pattern: #"<audio\b[^>]*>"#) {
+            if let src = attribute("src", in: tag), !src.lowercased().hasPrefix("data:"),
+               let u = resolveURL(src, relativeTo: effectiveBase) {
+                mediaURLs.append(u)
+            }
+        }
+        for tag in allMatches(in: html, pattern: #"<source\b[^>]*>"#) {
+            if let src = attribute("src", in: tag), !src.lowercased().hasPrefix("data:"),
+               let u = resolveURL(src, relativeTo: effectiveBase) {
+                mediaURLs.append(u)
+            }
+        }
         for tag in allMatches(in: html, pattern: #"<image\b[^>]*>"#) {
             if let raw = attribute("href", in: tag) ?? attribute("xlink:href", in: tag),
                !raw.lowercased().hasPrefix("data:"),
+               let u = resolveURL(raw, relativeTo: effectiveBase) {
+                mediaURLs.append(u)
+            }
+        }
+        for tag in allMatches(in: html, pattern: #"<use\b[^>]*>"#) {
+            if let raw = attribute("href", in: tag) ?? attribute("xlink:href", in: tag),
+               !raw.hasPrefix("#"), !raw.lowercased().hasPrefix("data:"),
                let u = resolveURL(raw, relativeTo: effectiveBase) {
                 mediaURLs.append(u)
             }
@@ -650,6 +813,44 @@ enum WebArchive {
             return replaceRegex(in: block, pattern: #"<source\b[^>]*>"#, with: "")
         }
 
+        // Inline <video src="..." poster="..."> and <video><source src="..."></video>.
+        html = await replaceMatchesAsync(in: html, pattern: #"<video\b[^>]*>"#) { tag in
+            var updated = tag
+            if let src = attribute("src", in: updated), !src.lowercased().hasPrefix("data:"),
+               let u = resolveURL(src, relativeTo: effectiveBase),
+               let asset = await cache.get(u) {
+                updated = setAttribute("src", to: makeDataURI(data: asset.data, mime: asset.mime), in: updated)
+            }
+            if let poster = attribute("poster", in: updated), !poster.lowercased().hasPrefix("data:"),
+               let u = resolveURL(poster, relativeTo: effectiveBase),
+               let asset = await cache.get(u) {
+                updated = setAttribute("poster", to: makeDataURI(data: asset.data, mime: asset.mime), in: updated)
+            }
+            // If scripts were stripped and a video has neither controls nor autoplay,
+            // ensure controls are visible so the user can play it offline.
+            if !preserveScripts {
+                let lower = updated.lowercased()
+                let hasControls = lower.contains(" controls")
+                let hasAutoplay = lower.contains(" autoplay")
+                if !hasControls && !hasAutoplay, updated.hasSuffix(">") {
+                    updated = String(updated.dropLast()) + " controls>"
+                }
+            }
+            return updated
+        }
+        html = await replaceMatchesAsync(in: html, pattern: #"<audio\b[^>]*>"#) { tag in
+            guard let src = attribute("src", in: tag), !src.lowercased().hasPrefix("data:"),
+                  let u = resolveURL(src, relativeTo: effectiveBase),
+                  let asset = await cache.get(u) else { return tag }
+            return setAttribute("src", to: makeDataURI(data: asset.data, mime: asset.mime), in: tag)
+        }
+        html = await replaceMatchesAsync(in: html, pattern: #"<source\b[^>]*>"#) { tag in
+            guard let src = attribute("src", in: tag), !src.lowercased().hasPrefix("data:"),
+                  let u = resolveURL(src, relativeTo: effectiveBase),
+                  let asset = await cache.get(u) else { return tag }
+            return setAttribute("src", to: makeDataURI(data: asset.data, mime: asset.mime), in: tag)
+        }
+
         // Inline SVG <image href="..."> / <image xlink:href="...">.
         html = await replaceMatchesAsync(in: html, pattern: #"<image\b[^>]*>"#) { tag in
             let attrName = attribute("href", in: tag) != nil ? "href" : "xlink:href"
@@ -660,10 +861,47 @@ enum WebArchive {
             return setAttribute(attrName, to: makeDataURI(data: asset.data, mime: asset.mime), in: tag)
         }
 
+        // Inline external SVG <use href="/icons/foo.svg#bar"> into an embedded sprite sheet.
+        var spriteSymbols: [String] = []
+        var spriteIDs: [String: String] = [:]
+        html = await replaceMatchesAsync(in: html, pattern: #"<use\b[^>]*>"#) { tag in
+            let attrName = attribute("href", in: tag) != nil ? "href" : "xlink:href"
+            guard let raw = attribute(attrName, in: tag),
+                  !raw.hasPrefix("#"), !raw.lowercased().hasPrefix("data:"),
+                  let u = resolveURL(raw, relativeTo: effectiveBase),
+                  let asset = await cache.get(u),
+                  let svgText = decodeHTML(asset.data) else { return tag }
+            let cacheKey = u.absoluteString
+            let localID: String
+            if let existing = spriteIDs[cacheKey] {
+                localID = existing
+            } else {
+                localID = "pn-sprite-\(spriteIDs.count + 1)"
+                if let symbol = extractSVGSymbol(from: svgText, fragment: u.fragment, newID: localID) {
+                    spriteIDs[cacheKey] = localID
+                    spriteSymbols.append(symbol)
+                } else {
+                    return tag
+                }
+            }
+            return setAttribute(attrName, to: "#\(localID)", in: tag)
+        }
+        if !spriteSymbols.isEmpty {
+            let sheet = "\n<svg xmlns=\"http://www.w3.org/2000/svg\" style=\"display:none\" aria-hidden=\"true\">\n"
+                + spriteSymbols.joined(separator: "\n") + "\n</svg>\n"
+            if let bodyOpen = firstRegexMatchRange(in: html, pattern: #"<body\b[^>]*>"#) {
+                html.insert(contentsOf: sheet, at: bodyOpen.upperBound)
+            } else {
+                html = sheet + html
+            }
+        }
+
         // Inline url(...) inside inline style="..." attributes.
         html = await replaceMatchesAsync(in: html,
                                          pattern: #"\bstyle\s*=\s*(?:"[^"]*url\([^"]*"|'[^']*url\([^']*')"#) { attr in
-            await inlineCSSURLs(attr, baseURL: effectiveBase, cache: cache)
+            let quote: Character = attr.contains("=\"") ? "\"" : "'"
+            return await inlineCSSURLs(attr, baseURL: effectiveBase, cache: cache,
+                                       escapeQuotesForHTMLAttr: quote == "\"")
         }
 
         // 4. Rewrite relative <a href="..."> to absolute URLs while keeping #anchors local.
@@ -707,6 +945,39 @@ enum WebArchive {
         return html
     }
 
+    /// Extracts a `<symbol>` (or matching `id="fragment"` element, or the root `<svg>`)
+    /// from an external SVG sprite file and re-keys it under `newID` for inline `<use>`.
+    private static func extractSVGSymbol(from svg: String, fragment: String?, newID: String) -> String? {
+        if let frag = fragment, !frag.isEmpty {
+            let escaped = NSRegularExpression.escapedPattern(for: frag)
+            // Prefer an existing <symbol id="frag">…</symbol>.
+            if let sym = firstRegexMatch(in: svg,
+                    pattern: #"<symbol\b[^>]*\bid\s*=\s*["']"# + escaped + #"["'][^>]*>[\s\S]*?</symbol\s*>"#) {
+                return setAttribute("id", to: newID, in: sym)
+            }
+            // Or an inner <svg id="frag" ...>…</svg> (common in icon stacks).
+            if let inner = firstRegexMatch(in: svg,
+                    pattern: #"<svg\b[^>]*\bid\s*=\s*["']"# + escaped + #"["'][^>]*>[\s\S]*?</svg\s*>"#),
+               let openEnd = inner.range(of: ">"),
+               let closeStart = inner.range(of: "</svg", options: [.backwards, .caseInsensitive]) {
+                let openTag = String(inner[..<openEnd.upperBound])
+                let body = String(inner[openEnd.upperBound..<closeStart.lowerBound])
+                let vb = attribute("viewBox", in: openTag).map { " viewBox=\"\(escapeHTML($0))\"" } ?? ""
+                return "<symbol id=\"\(newID)\"\(vb)>\(body)</symbol>"
+            }
+        }
+        // Fallback: wrap the whole SVG root as a symbol.
+        guard let root = firstRegexMatch(in: svg, pattern: #"<svg\b[^>]*>[\s\S]*?</svg\s*>"#),
+              let openEnd = root.range(of: ">"),
+              let closeStart = root.range(of: "</svg", options: [.backwards, .caseInsensitive]) else {
+            return nil
+        }
+        let openTag = String(root[..<openEnd.upperBound])
+        let body = String(root[openEnd.upperBound..<closeStart.lowerBound])
+        let vb = attribute("viewBox", in: openTag).map { " viewBox=\"\(escapeHTML($0))\"" } ?? ""
+        return "<symbol id=\"\(newID)\"\(vb)>\(body)</symbol>"
+    }
+
     // MARK: - CSS inlining (@import + url(...))
 
     private static func inlineCSS(_ css: String, baseURL: URL, cache: AssetCache, depth: Int) async -> String {
@@ -738,7 +1009,35 @@ enum WebArchive {
         return await inlineCSSURLs(out, baseURL: baseURL, cache: cache)
     }
 
-    private static func inlineCSSURLs(_ css: String, baseURL: URL, cache: AssetCache) async -> String {
+    /// Extracts a single icon (`<svg id="frag">` or `<symbol id="frag">`) from an
+    /// SVG stack as a standalone `<svg>` document for CSS `url("data:image/svg+xml;…")`.
+    /// Avoids repeating a 100 KB sprite sheet for every icon and works in browsers
+    /// that ignore `#fragment` on SVG data URIs.
+    private static func extractStandaloneSVG(from svg: String, fragment: String) -> Data? {
+        let escaped = NSRegularExpression.escapedPattern(for: fragment)
+        if let sym = firstRegexMatch(in: svg,
+                pattern: #"<symbol\b[^>]*\bid\s*=\s*["']"# + escaped + #"["'][^>]*>[\s\S]*?</symbol\s*>"#),
+           let openEnd = sym.range(of: ">"),
+           let closeStart = sym.range(of: "</symbol", options: [.backwards, .caseInsensitive]) {
+            let openTag = String(sym[..<openEnd.upperBound])
+            let body = String(sym[openEnd.upperBound..<closeStart.lowerBound])
+            let vb = attribute("viewBox", in: openTag).map { " viewBox=\"\(escapeHTML($0))\"" } ?? ""
+            return Data("<svg xmlns=\"http://www.w3.org/2000/svg\"\(vb)>\(body)</svg>".utf8)
+        }
+        if let inner = firstRegexMatch(in: svg,
+                pattern: #"<svg\b[^>]*\bid\s*=\s*["']"# + escaped + #"["'][^>]*>[\s\S]*?</svg\s*>"#),
+           let openEnd = inner.range(of: ">"),
+           let closeStart = inner.range(of: "</svg", options: [.backwards, .caseInsensitive]) {
+            let openTag = String(inner[..<openEnd.upperBound])
+            let body = String(inner[openEnd.upperBound..<closeStart.lowerBound])
+            let vb = attribute("viewBox", in: openTag).map { " viewBox=\"\(escapeHTML($0))\"" } ?? ""
+            return Data("<svg xmlns=\"http://www.w3.org/2000/svg\"\(vb)>\(body)</svg>".utf8)
+        }
+        return nil
+    }
+
+    private static func inlineCSSURLs(_ css: String, baseURL: URL, cache: AssetCache,
+                                      escapeQuotesForHTMLAttr: Bool = false) async -> String {
         guard css.contains("url(") else { return css }
         let urls = cssURLs(in: css, relativeTo: baseURL)
         await cache.prefetch(urls)
@@ -748,7 +1047,16 @@ enum WebArchive {
                   shouldInlineCSSURL(raw),
                   let u = resolveURL(raw, relativeTo: baseURL),
                   let asset = await cache.get(u) else { return expr }
-            return "url(\"\(makeDataURI(data: asset.data, mime: asset.mime))\")"
+            var data = asset.data
+            var fragment = u.fragment.map { "#\($0)" } ?? ""
+            if asset.mime == "image/svg+xml", let frag = u.fragment, !frag.isEmpty,
+               let svgText = decodeHTML(asset.data),
+               let extracted = extractStandaloneSVG(from: svgText, fragment: frag) {
+                data = extracted
+                fragment = ""
+            }
+            let dataURI = makeDataURI(data: data, mime: asset.mime) + fragment
+            return escapeQuotesForHTMLAttr ? "url('\(dataURI)')" : "url(\"\(dataURI)\")"
         }
     }
 
@@ -765,6 +1073,7 @@ enum WebArchive {
         guard !lower.isEmpty,
               !lower.hasPrefix("data:"),
               !lower.hasPrefix("#"),
+              !lower.hasPrefix("%23"),
               !lower.hasPrefix("about:"),
               !lower.hasPrefix("blob:") else { return false }
         return true
@@ -774,13 +1083,16 @@ enum WebArchive {
         guard let open = expr.firstIndex(of: "("),
               let close = expr.lastIndex(of: ")"),
               open < close else { return nil }
-        var inner = String(expr[expr.index(after: open)..<close])
+        // Unescape HTML entities first so `url(&quot;/static/...&quot;)` inside
+        // inline `style="..."` attributes has its quotes stripped cleanly.
+        var inner = WebIngest.unescape(String(expr[expr.index(after: open)..<close]))
             .trimmingCharacters(in: .whitespacesAndNewlines)
         if (inner.hasPrefix("\"") && inner.hasSuffix("\""))
             || (inner.hasPrefix("'") && inner.hasSuffix("'")) {
             inner = String(inner.dropFirst().dropLast())
+                .trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        return inner.isEmpty ? nil : WebIngest.unescape(inner)
+        return inner.isEmpty ? nil : inner
     }
 
     private static func extractImportURL(from rule: String) -> String? {
@@ -901,9 +1213,12 @@ enum WebArchive {
             "png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg",
             "gif": "image/gif", "webp": "image/webp", "avif": "image/avif",
             "svg": "image/svg+xml", "ico": "image/x-icon",
+            "mp4": "video/mp4", "m4v": "video/x-m4v", "webm": "video/webm",
+            "mov": "video/quicktime", "ogv": "video/ogg",
+            "mp3": "audio/mpeg", "wav": "audio/wav", "ogg": "audio/ogg", "m4a": "audio/mp4",
             "woff2": "font/woff2", "woff": "font/woff", "ttf": "font/ttf",
             "otf": "font/otf", "eot": "application/vnd.ms-fontobject",
-            "css": "text/css", "html": "text/html",
+            "css": "text/css", "js": "text/javascript", "html": "text/html",
         ]
         if let reported = reported?.lowercased(), !reported.isEmpty,
            reported != "application/octet-stream", reported != "binary/octet-stream",
