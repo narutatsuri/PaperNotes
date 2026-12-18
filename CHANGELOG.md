@@ -2,6 +2,18 @@
 
 All releases of PaperNotes. Versions follow semver; each is a git tag and a GitHub release.
 
+## 1.9.0 — 2026-12-17
+
+- Web pages are now archived as self-contained offline HTML files (inlining styles, fonts, images, canvases and Shadow DOM) and can be opened locally in your default browser via Read, ⌘⇧R, the header link, or the sidebar menu — including `--archive-web` to backfill older web entries.
+- Removed the automatic window move to another display when opening a PDF.
+- Paper titles in the note header (and grade sheet) can now be highlighted and copied.
+- Fixed: scrolling in the notes window no longer zooms the Citation Graph window in the background.
+- Fixed: clicking an external link in the markdown preview now opens it in your browser instead of navigating the preview pane away, and the preview recovers automatically if WebKit's content process terminates.
+- Fixed: sidebar selection stays in sync when switching papers from Related Papers, the Citation Graph, adding, or deleting.
+- Fixed: dragging in a human-named PDF now extracts its arXiv id from the filename or page-1 banner instead of creating a non-arXiv key.
+- Fixed: query-addressed blog URLs (such as `/?p=…`) no longer collide on the same key, and numeric/hex HTML entities decode cleanly in titles.
+- Fixed: starring a paper no longer overwrites concurrent queue or project edits, deleting a queued paper keeps queue positions dense, closing and reopening the main window no longer duplicates the push timer, and the Add Paper sheet supports Return to submit with inline progress and error messages.
+
 ## 1.8.3 — 2026-12-06
 
 - A new library no longer gets a git remote added for it; pushing goes wherever you point `origin`.
