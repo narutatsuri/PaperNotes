@@ -2,6 +2,14 @@
 
 All releases of PaperNotes. Versions follow semver; each is a git tag and a GitHub release.
 
+## 1.9.1 — 2026-12-17
+
+- Fixed offline web archives missing videos, animations, and interactive illustrations:
+  - Inlines `<video>` / `<audio>` / `<source>` and video `poster` images as `data:` URIs (up to 30 MB per asset).
+  - Preserves self-contained interactive/animated scripts (such as 3D `<canvas>` animations, SVG draw-on charts, and Distill interactive tabs) by inlining non-tracking `<script src>` as `data:text/javascript;base64,…` while keeping `defer` and `onload` intact.
+  - Scrolls through the full page in the offscreen capture view before serializing SPAs and static blogs so `IntersectionObserver`, lazy images, and reveal animations render completely.
+  - Fixes entity-quoted CSS `url(&quot;…&quot;)` icons (extracting individual `#fragment` icons from SVG stacks) and embeds external SVG `<use>` sprites locally.
+
 ## 1.9.0 — 2026-12-17
 
 - Web pages are now archived as self-contained offline HTML files (inlining styles, fonts, images, canvases and Shadow DOM) and can be opened locally in your default browser via Read, ⌘⇧R, the header link, or the sidebar menu — including `--archive-web` to backfill older web entries.
