@@ -148,8 +148,9 @@ struct ContentView: View {
                 model.confirmDelete = nil
             }
         } message: {
-            Text(model.confirmDelete.map {
-                "\"\($0.title.isEmpty ? $0.arxivID : $0.title)\" and its stored PDF will be removed. The note is in git, so it can be recovered from history."
+            Text(model.confirmDelete.map { p in
+                let artifact = p.isWebEntry ? "saved offline page" : "stored PDF"
+                return "\"\(p.title.isEmpty ? p.arxivID : p.title)\" and its \(artifact) will be removed. The note is in git, so it can be recovered from history."
             } ?? "")
         }
         .onDrop(of: [.fileURL], isTargeted: nil) { providers in
@@ -165,6 +166,12 @@ struct ContentView: View {
             // One row selected drives the editor; a wider selection leaves the
             // editor where it was rather than flickering between papers.
             if new.count == 1, let id = new.first { model.select(id) }
+        }
+        .onChange(of: model.selectedID) { _, new in
+            // Keep sidebar highlight in sync when selection changes from outside
+            // the list (RelatedPanel, GraphView, adding, or deleting).
+            let target: Set<String> = new.map { [$0] } ?? []
+            if selection != target { selection = target }
         }
         .task { model.bootstrap() }
     }
@@ -188,11 +195,15 @@ struct ContentView: View {
                 if model.isBusy { ProgressView().controlSize(.small) }
             }
             ToolbarItem {
-                if let d = model.draft, !d.pdfPath.isEmpty {
+                if let d = model.draft, d.canOpen {
                     Button { model.startReading(d) } label: {
-                        Label("Read", systemImage: "doc.richtext")
+                        Label("Read", systemImage: d.resolvedPDF != nil ? "doc.richtext" : "globe")
                     }
-                    .help("Open the PDF and move this window to another display")
+                    .help(d.resolvedPDF != nil
+                          ? "Open the PDF"
+                          : d.resolvedHTML != nil
+                            ? "Open the saved offline copy in your browser"
+                            : "Save an offline copy and open it in your browser")
                 }
             }
         }
@@ -286,8 +297,12 @@ struct ContentView: View {
                         .tag(p.arxivID)
                         .contextMenu {
                             Button("Remove from queue") { model.unqueue([p.arxivID]) }
-                            if !p.pdfPath.isEmpty {
+                            if p.resolvedPDF != nil {
                                 Button("Open PDF") { model.startReading(p) }
+                            } else if p.isWebEntry {
+                                Button(p.resolvedHTML != nil ? "Open offline copy" : "Save & open offline copy") {
+                                    model.startReading(p)
+                                }
                             }
                         }
                     }
@@ -328,7 +343,11 @@ struct ContentView: View {
                             }
                             Text(p.arxivID).font(.system(size: 9).monospaced())
                             if !p.refs.isEmpty { Text("\(p.refs.count) refs").font(.system(size: 9)) }
-                            if !p.pdfPath.isEmpty { Image(systemName: "doc").font(.system(size: 8)) }
+                            if p.resolvedPDF != nil {
+                                Image(systemName: "doc").font(.system(size: 8))
+                            } else if p.resolvedHTML != nil {
+                                Image(systemName: "globe").font(.system(size: 8))
+                            }
                         }
                         .foregroundStyle(.tertiary)
                     }
@@ -370,8 +389,16 @@ struct ContentView: View {
             model.loadRecommendations()
         }
         ProjectPicker(model: model, current: p.project, targets: targets)
-        if !p.pdfPath.isEmpty {
+        if p.resolvedPDF != nil {
             Button("Open PDF") { model.startReading(p) }
+        } else if p.isWebEntry {
+            Button(p.resolvedHTML != nil ? "Open offline copy" : "Save & open offline copy") {
+                model.startReading(p)
+            }
+            Button("Refresh offline copy") { model.archiveWeb(p) }
+            if let url = p.externalURL {
+                Button("Open live URL") { NSWorkspace.shared.open(url) }
+            }
         }
         Divider()
         // Destructive, and it takes the stored PDF with it, so it asks first
@@ -493,6 +520,7 @@ struct NoteHeader: View {
                 // height on every selection and shove the panes below it around.
                 .lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
 
             // The project, right under the title. Fixed height whether or not
             // there is one — this header's rows are pinned so that selecting a
@@ -541,7 +569,16 @@ struct NoteHeader: View {
                 // Keyed off the id's shape: arXiv for arXiv ids, the Anthology for
                 // ACL ids, and no link at all for a hand-made key — a dead link
                 // dressed as a real one is worse than none.
-                if let url = paper.externalURL {
+                if paper.isWebEntry {
+                    Button(paper.externalLinkLabel) { model.startReading(paper) }
+                        .buttonStyle(.link)
+                        .help(paper.resolvedHTML != nil
+                              ? "Open saved offline copy in your browser"
+                              : "Save an offline copy and open it in your browser")
+                    if paper.resolvedHTML != nil {
+                        Text("offline").foregroundStyle(.tertiary)
+                    }
+                } else if let url = paper.externalURL {
                     Link(paper.externalLinkLabel, destination: url)
                 }
                 Spacer()
@@ -822,42 +859,64 @@ private struct AddPaperSheet: View {
     @State private var entry = ""
     @State private var pdf: URL?
 
+    private var canSubmit: Bool {
+        !model.isBusy && (!entry.trimmingCharacters(in: .whitespaces).isEmpty || pdf != nil)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Add a paper").font(.system(size: 14, weight: .semibold))
             TextField("arXiv id, or any URL — a blog post works too", text: $entry)
                 .textFieldStyle(.roundedBorder)
+                .onSubmit { if canSubmit { submit() } }
+                .onChange(of: entry) { _, _ in model.addError = nil }
 
             HStack(spacing: 8) {
                 Button("Choose PDF…") { pick() }
+                    .disabled(model.isBusy)
                 if let pdf {
                     Text(pdf.lastPathComponent).font(.system(size: 10)).lineLimit(1)
                         .foregroundStyle(.secondary)
                 }
             }
-            Text("A PDF is what gives you citation edges — the free APIs return no references for recent preprints. It also opens for reading straight away.")
+            Text("A PDF gives you citation edges and opens straight away. A website URL is archived locally as a self-contained HTML file for offline reading.")
                 .font(.system(size: 9)).foregroundStyle(.tertiary)
                 .fixedSize(horizontal: false, vertical: true)
+
+            if model.isBusy {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text(model.status).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
+                }
+            } else if let err = model.addError {
+                Text(err).font(.system(size: 10)).foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
             HStack {
                 Spacer()
                 Button("Cancel") { dismiss() }
-                Button("Add") {
-                    let e = entry, p = pdf
-                    Task { await model.add(idOrURL: e.isEmpty ? (p?.lastPathComponent ?? "") : e, pdf: p) }
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(entry.isEmpty && pdf == nil)
+                    .keyboardShortcut(.cancelAction)
+                Button("Add") { submit() }
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!canSubmit)
             }
         }
         .padding(18)
         .frame(width: 440)
+        .onAppear { model.addError = nil }
+    }
+
+    private func submit() {
+        let e = entry, p = pdf
+        Task { await model.add(idOrURL: e.isEmpty ? (p?.lastPathComponent ?? "") : e, pdf: p) }
     }
 
     private func pick() {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [UTType.pdf]
         panel.allowsMultipleSelection = false
-        if panel.runModal() == .OK { pdf = panel.url }
+        if panel.runModal() == .OK { pdf = panel.url; model.addError = nil }
     }
 }

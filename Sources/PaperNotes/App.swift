@@ -125,6 +125,9 @@ struct PaperNotesApp: App {
         if let i = args.firstIndex(of: "--add-url") {
             Commands.addURL(Array(args[(i + 1)...]))
         }
+        if let i = args.firstIndex(of: "--archive-web") {
+            Commands.archiveWeb(Array(args[(i + 1)...]))
+        }
         if let i = args.firstIndex(of: "--repair-ids") {
             Commands.repairIDs(Array(args[(i + 1)...]))
         }
@@ -167,11 +170,11 @@ struct PaperNotesApp: App {
                 Button("Add Paper…") { model.showingAdd = true }
                     .keyboardShortcut("n", modifiers: .command)
                 Divider()
-                Button("Open PDF for Reading") {
+                Button("Open for Reading") {
                     if let d = model.draft { model.startReading(d) }
                 }
                 .keyboardShortcut("r", modifiers: [.command, .shift])
-                .disabled(model.draft?.pdfPath.isEmpty ?? true)
+                .disabled(!(model.draft?.canOpen ?? false))
                 Button("Move Window to Next Display") { Reading.moveNotesToNextScreen() }
                     .keyboardShortcut("d", modifiers: [.command, .control])
                 Divider()

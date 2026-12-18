@@ -59,14 +59,18 @@ enum Commands {
         exit(0)
     }
 
-    /// `--add-url <url>` — ingests a web page as a library entry.
+    /// `--add-url <url>` — ingests a web page as a library entry and saves an
+    /// offline HTML copy alongside it.
     static func addURL(_ args: [String]) -> Never {
         let (url, meta) = resolveURL(args, usage: "usage: --add-url <https://…>")
+        let key = WebIngest.key(for: url)
+        let saved = runWebArchiveSync(url: url, id: key, forumMagnum: meta)
         MainActor.assumeIsolated {
             Library.shared.bootstrap()
-            let key = WebIngest.key(for: url)
             guard Library.shared.paper(withID: key) == nil else {
-                print("already in the library as \(key)"); exit(0)
+                print("already in the library as \(key)")
+                if let saved { print("  offline copy: \(saved.path)") }
+                exit(0)
             }
             var paper = Paper(arxivID: key)
             paper.title = meta.title
@@ -82,8 +86,67 @@ enum Commands {
             print("  \(meta.title)")
             print("  \(meta.authors.joined(separator: "; "))"
                   + (paper.year.map { " · \($0)" } ?? ""))
+            if let saved {
+                print("  offline: \(saved.path)")
+            } else {
+                print("  ! offline copy failed")
+            }
         }
         exit(0)
+    }
+
+    /// `--archive-web [id|all] [--force]` — saves self-contained offline HTML
+    /// copies for existing web entries in `Library.webStore`.
+    static func archiveWeb(_ args: [String]) -> Never {
+        MainActor.assumeIsolated { Library.shared.bootstrap() }
+        let all = MainActor.assumeIsolated { Library.shared.papers }
+        let force = args.contains("--force")
+        let ids = Set(args.filter { !$0.hasPrefix("--") && $0 != "all" })
+        var targets = all.filter(\.isWebEntry)
+        if !ids.isEmpty { targets = targets.filter { ids.contains($0.arxivID) } }
+        if !force { targets = targets.filter { $0.resolvedHTML == nil } }
+
+        print("\(all.filter(\.isWebEntry).count) web entries · \(targets.count) to archive")
+        guard !targets.isEmpty else { exit(0) }
+
+        var ok = 0, failed = 0
+        for paper in targets {
+            guard let url = URL(string: paper.sourceURL) else {
+                print("  ✗ \(paper.arxivID) — invalid url: \(paper.sourceURL)")
+                failed += 1
+                continue
+            }
+            if let saved = runWebArchiveSync(url: url, id: paper.arxivID, forumMagnum: nil) {
+                let bytes = (try? FileManager.default.attributesOfItem(atPath: saved.path)[.size] as? Int) ?? 0
+                let kb = max(1, bytes / 1024)
+                print("  ✓ \(paper.arxivID)  (\(kb) KB)")
+                ok += 1
+            } else {
+                print("  ✗ \(paper.arxivID)  failed (\(paper.sourceURL))")
+                failed += 1
+            }
+        }
+        print("\narchived \(ok), failed \(failed)")
+        exit(failed == 0 ? 0 : 1)
+    }
+
+    /// Runs `WebArchive.archive` synchronously from a CLI subcommand, pumping the
+    /// main run loop so offscreen WKWebView rendering works headless too.
+    private static func runWebArchiveSync(url: URL, id: String,
+                                          forumMagnum: WebIngest.Result?) -> URL? {
+        // Ensure NSApplication exists so WebKit has a window server connection when available.
+        var finished = false
+        var saved: URL? = nil
+        Task { @MainActor in
+            saved = await WebArchive.archive(url: url, for: id,
+                                             forumMagnum: forumMagnum, useWebView: true)
+            finished = true
+        }
+        let deadline = Date().addingTimeInterval(60)
+        while !finished && Date() < deadline {
+            RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
+        }
+        return saved
     }
 
     // MARK: - Repairing .pdf-suffixed ids

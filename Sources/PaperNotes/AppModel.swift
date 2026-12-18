@@ -33,6 +33,7 @@ final class AppModel {
     var status = ""
     var isBusy = false
     var showingAdd = false
+    var addError: String?
     var unpushed = 0
     var sort: SortOrder = .published
     var confirmDelete: Paper?
@@ -63,10 +64,13 @@ final class AppModel {
     var recommendProgress = ""
 
     private var pushTimer: Timer?
+    private var bootstrapped = false
 
     private init() {}
 
     func bootstrap() {
+        guard !bootstrapped else { refresh(); return }
+        bootstrapped = true
         // A commit that did not happen is said, not swallowed. Set on the
         // next turn of the main queue, so the "Saved · …" the caller writes
         // straight after the save cannot paper over it.
@@ -81,6 +85,7 @@ final class AppModel {
         refresh()
         // Push on a timer rather than per note: a commit is instant and local,
         // a push needs the network and shouldn't sit between you and the next thought.
+        pushTimer?.invalidate()
         let t = Timer(timeInterval: 120, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.pushIfEnabled() }
         }
@@ -89,7 +94,18 @@ final class AppModel {
     }
 
     func delete(_ paper: Paper) {
-        Library.shared.delete(paper)
+        let label = paper.title.isEmpty ? paper.arxivID : String(paper.title.prefix(40))
+        if paper.isQueued {
+            // Keep remaining queue positions dense (1…n) in the same commit.
+            Library.shared.batch({ _ in "remove: \(label)" }) {
+                let renumbered = ReadingQueue.removing([paper.arxivID], from: Library.shared.papers)
+                    .filter { PDFRefs.normalise($0.arxivID) != PDFRefs.normalise(paper.arxivID) }
+                for p in renumbered { Library.shared.save(p) }
+                Library.shared.delete(paper)
+            }
+        } else {
+            Library.shared.delete(paper)
+        }
         if selectedID == paper.arxivID { selectedID = nil; draft = nil; related = [] }
         refresh()
         status = "Removed \(paper.title.isEmpty ? paper.arxivID : String(paper.title.prefix(40)))"
@@ -125,10 +141,12 @@ final class AppModel {
     var upNext: [Paper] { ReadingQueue.ordered(papers) }
 
     func toggleStar(_ paper: Paper) {
-        var p = paper
-        p.starred.toggle()
-        Library.shared.save(p)
-        if draft?.arxivID == p.arxivID { draft?.starred = p.starred }
+        // Re-read from disk so starring from NoteHeader cannot save stale draft
+        // fields over a queue, rank or project change that landed meanwhile.
+        guard var stored = Library.shared.paper(withID: paper.arxivID) else { return }
+        stored.starred.toggle()
+        Library.shared.save(stored)
+        if draft?.arxivID == stored.arxivID { draft?.starred = stored.starred }
         refresh()
     }
 
@@ -331,10 +349,39 @@ final class AppModel {
 
     // MARK: - Adding
 
+    /// Resolves a paper identifier from user input and/or a dropped PDF file.
+    /// Prefers a real arXiv/ACL id from the input, filename, or PDF page-1 banner
+    /// before falling back to a hand-typed key.
+    nonisolated static func resolvePaperID(raw: String, pdf: URL?) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespaces)
+        let normalised = PDFRefs.normalise(trimmed)
+        if Paper.isArxivID(normalised) || Paper.isACLID(normalised) {
+            return normalised
+        }
+        if let fromRaw = PDFRefs.idFromFilename(trimmed) {
+            return fromRaw
+        }
+        if let pdf {
+            if let fromName = PDFRefs.idFromFilename(pdf.lastPathComponent) {
+                return fromName
+            }
+            if let fromBanner = PDFRefs.ownID(in: pdf) {
+                return fromBanner
+            }
+            return ""
+        }
+        if !normalised.isEmpty && !normalised.contains("/") {
+            return normalised
+        }
+        return ""
+    }
+
     /// Accepts an arXiv id, an arXiv URL, or a local PDF. References come from the
     /// PDF when one is supplied — that is the only source that works for preprints.
     func add(idOrURL raw: String, pdf: URL?) async {
+        guard !isBusy else { return }
         isBusy = true
+        addError = nil
         defer { isBusy = false }
 
         // A non-arXiv URL is a web page — a blog post, say — and becomes a
@@ -344,12 +391,20 @@ final class AppModel {
             return
         }
 
-        var id = PDFRefs.normalise(raw.trimmingCharacters(in: .whitespaces))
-        if id.isEmpty || id.contains("/") {
-            id = PDFRefs.idFromFilename(raw) ?? ""
+        var id = Self.resolvePaperID(raw: raw, pdf: pdf)
+        if id.isEmpty, let pdf {
+            let guess = PDFRefs.guessTitle(in: pdf) ?? pdf.deletingPathExtension().lastPathComponent
+            status = "Looking up \(pdf.lastPathComponent)…"
+            if let found = await Metadata.arxivID(forTitle: guess) {
+                id = found
+            }
         }
-        if id.isEmpty, let pdf { id = PDFRefs.idFromFilename(pdf.lastPathComponent) ?? "" }
-        guard !id.isEmpty else { status = "No arXiv id found."; return }
+        guard !id.isEmpty else {
+            let msg = "No arXiv id found in input or PDF."
+            status = msg
+            addError = msg
+            return
+        }
 
         if Library.shared.paper(withID: id) != nil {
             status = "Already in the library."
@@ -388,8 +443,9 @@ final class AppModel {
 
     /// A web page as a library entry: keyed off the URL's slug, metadata from
     /// the page itself (LessWrong and friends answer via their API; everyone
-    /// else via the page's structured metadata). No PDF, no references — the
-    /// entry is a note-holder with a link back to its source.
+    /// else via the page's structured metadata), plus a self-contained offline
+    /// HTML copy in `Library.webStore` so the page can be opened locally in the
+    /// browser with no network.
     private func addWeb(_ url: URL) async {
         let key = WebIngest.key(for: url)
         if Library.shared.paper(withID: key) != nil {
@@ -399,9 +455,29 @@ final class AppModel {
             return
         }
         status = "Reading \(url.host ?? "the page")…"
-        guard let meta = await WebIngest.fetch(url) else {
-            status = "Couldn't read that page — it declared no title."
+        var meta = await WebIngest.fetch(url)
+        var capturedHTML: String? = nil
+        if meta == nil {
+            if let captured = await WebArchive.capture(url) {
+                let parsed = WebIngest.metadata(fromHTML: captured)
+                if !parsed.title.isEmpty {
+                    meta = parsed
+                    capturedHTML = captured
+                }
+            }
+        }
+        guard let meta else {
+            let msg = "Couldn't read that page — it declared no title."
+            status = msg
+            addError = msg
             return
+        }
+        status = "Saving offline copy of \(url.host ?? "the page")…"
+        let saved: URL?
+        if let capturedHTML {
+            saved = WebArchive.save(capturedHTML, for: key)
+        } else {
+            saved = await WebArchive.archive(url: url, for: key, forumMagnum: meta)
         }
         var paper = Paper(arxivID: key)
         paper.title = meta.title
@@ -416,7 +492,27 @@ final class AppModel {
         refresh()
         select(paper.arxivID)
         showingAdd = false
-        status = "Added \(String(meta.title.prefix(50))) · \(paper.venue)"
+        status = saved != nil
+            ? "Added \(String(meta.title.prefix(50))) · saved offline"
+            : "Added \(String(meta.title.prefix(50))) · \(paper.venue) (offline copy failed)"
+    }
+
+    /// Saves or refreshes the local self-contained HTML copy for a web entry.
+    func archiveWeb(_ paper: Paper, openAfter: Bool = false) {
+        guard let url = URL(string: paper.sourceURL), !paper.sourceURL.isEmpty else { return }
+        Task {
+            isBusy = true
+            status = "Saving offline copy of \(paper.externalLinkLabel)…"
+            let saved = await WebArchive.archive(url: url, for: paper.arxivID)
+            isBusy = false
+            if let saved {
+                refresh()
+                status = "Saved offline copy · \(paper.externalLinkLabel)"
+                if openAfter { Reading.openHTML(saved) }
+            } else {
+                status = "Couldn't save offline copy of \(paper.externalLinkLabel)."
+            }
+        }
     }
 
     // In-app appraisal was removed 2026-09-06 at the user's request: no
@@ -461,16 +557,22 @@ final class AppModel {
         }
     }
 
-    /// Opens the PDF for reading and gets the two windows onto different screens.
+    /// Opens the PDF or saved offline HTML page for reading.
     func startReading(_ paper: Paper) {
-        guard !paper.pdfPath.isEmpty else { return }
-        Reading.openPDF(paper.resolvedPDF?.path ?? paper.pdfPath)
-        // Preview needs a moment to put a window on screen before we can tell
-        // which display to avoid.
-        Task {
-            try? await Task.sleep(for: .milliseconds(700))
-            Reading.placeNotesAwayFrom()
-            NSApp.activate(ignoringOtherApps: false)
+        if let pdf = paper.resolvedPDF {
+            Reading.openPDF(pdf.path)
+            return
+        }
+        if let html = paper.resolvedHTML {
+            Reading.openHTML(html)
+            return
+        }
+        if paper.isWebEntry {
+            archiveWeb(paper, openAfter: true)
+            return
+        }
+        if !paper.pdfPath.isEmpty {
+            status = "PDF file not found on disk."
         }
     }
 

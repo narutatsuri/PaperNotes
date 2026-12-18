@@ -72,6 +72,14 @@ final class Library {
             .appendingPathComponent("pdfs")
     }
 
+    /// Self-contained offline HTML copies of web entries. Same rules as `pdfStore`:
+    /// lives in Application Support (never in a public git notes repo), or under
+    /// `PN_LIBROOT` during `--selftest`.
+    nonisolated static var webStore: URL {
+        (getenv("PN_LIBROOT").map { $0.pointee != 0 } ?? false ? root : appSupport)
+            .appendingPathComponent("web")
+    }
+
     /// Copies a PDF into the app's own store and returns its new path, so the note
     /// no longer depends on wherever the file happened to be downloaded to.
     /// Verifies the copy opens before reporting success — a truncated copy that
@@ -124,7 +132,7 @@ final class Library {
         }
         let ignore = Self.root.appendingPathComponent(".gitignore")
         if !fm.fileExists(atPath: ignore.path) {
-            try? "pdfs/\n.DS_Store\n".write(to: ignore, atomically: true, encoding: .utf8)
+            try? "pdfs/\nweb/\n.DS_Store\n".write(to: ignore, atomically: true, encoding: .utf8)
         }
         Git.ensureRepo(at: Self.root)
         reload()
@@ -211,8 +219,13 @@ final class Library {
         }
         let stored = Self.pdfStore.appendingPathComponent("\(PDFRefs.normalise(paper.arxivID)).pdf")
         if fm.fileExists(atPath: stored.path) { try? fm.removeItem(at: stored) }
+        WebArchive.remove(for: paper.arxivID)
         reload()
-        Git.commit(at: Self.root, message: "remove: \(paper.title.isEmpty ? paper.arxivID : String(paper.title.prefix(60)))")
+        if batchDepth > 0 {
+            batchTouched += 1
+        } else {
+            Git.commit(at: Self.root, message: "remove: \(paper.title.isEmpty ? paper.arxivID : String(paper.title.prefix(60)))")
+        }
     }
 
     /// Whether `name` is the note file for the paper keyed `id`: `<id>.md`, or

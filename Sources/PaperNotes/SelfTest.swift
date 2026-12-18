@@ -1756,6 +1756,194 @@ enum SelfTest {
                   after && calls == 2 && !model.isPushing, "\(calls) pushes ran")
         }
 
+        // --- offline HTML web archiving
+        //
+        // Uses an injected fetcher so the test runs completely offline and
+        // deterministically: verifies stylesheets, recursive CSS @import and
+        // url(...) relative to the stylesheet, <img> + lazy data-src + <picture>
+        // cleanup, SVG <image>, favicons, <script>/CSP/<base> stripping, local
+        // #anchor preservation vs relative hyperlink absolutization, ForumMagnum
+        // standalone HTML generation, and webStore cleanup on delete.
+        do {
+            let fakePNG = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x01, 0x02])
+            let fakeFont = Data([0x77, 0x4F, 0x46, 0x32, 0x00, 0x01])
+            let fakeSVG = Data("<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>".utf8)
+            let assets: [String: (Data, String)] = [
+                "https://example.org/assets/main.css": (
+                    Data("@import \"sub/extra.css\"; body { background: url(../img/bg.png); }".utf8),
+                    "text/css"),
+                "https://example.org/assets/sub/extra.css": (
+                    Data("@font-face { src: url(../../fonts/f.woff2); }".utf8),
+                    "text/css"),
+                "https://example.org/img/bg.png": (fakePNG, "image/png"),
+                "https://example.org/fonts/f.woff2": (fakeFont, "font/woff2"),
+                "https://example.org/img/fig1.png": (fakePNG, "image/png"),
+                "https://example.org/img/lazy.png": (fakePNG, "image/png"),
+                "https://example.org/img/svgfig.svg": (fakeSVG, "image/svg+xml"),
+                "https://example.org/favicon.ico": (fakePNG, "image/x-icon"),
+            ]
+            let fetcher: WebArchive.Fetcher = { url in
+                assets[url.absoluteString].map { ($0.0, $0.1) }
+            }
+            let pageURL = URL(string: "https://example.org/posts/my-article/")!
+            let sampleHTML = """
+            <!DOCTYPE html>
+            <html>
+            <head>
+              <base href="https://example.org/">
+              <meta http-equiv="Content-Security-Policy" content="default-src 'self'">
+              <link rel="preload" href="/assets/main.css" as="style">
+              <link rel="stylesheet" href="/assets/main.css" media="screen">
+              <link rel="icon" href="/favicon.ico">
+              <script src="/app.js"></script>
+              <title>Offline Test</title>
+            </head>
+            <body>
+              <picture>
+                <source srcset="/img/fig1.webp" type="image/webp">
+                <img src="/img/fig1.png" srcset="/img/fig1.png 1x, /img/fig1@2x.png 2x" loading="lazy">
+              </picture>
+              <img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" data-src="/img/lazy.png">
+              <svg><image href="/img/svgfig.svg"/></svg>
+              <div style="background-image: url('/img/bg.png')"></div>
+              <a href="#section-2">Jump locally</a>
+              <a href="/other-post">Other post</a>
+            </body>
+            </html>
+            """
+            var inlined = ""
+            var done = false
+            Task { @MainActor in
+                inlined = await WebArchive.inlineAssets(html: sampleHTML,
+                                                        baseURL: pageURL,
+                                                        sourceURL: pageURL,
+                                                        fetcher: fetcher)
+                done = true
+            }
+            let deadline = Date().addingTimeInterval(10)
+            while !done && Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            }
+            check("web archive: external stylesheet inlined with media preserved",
+                  !inlined.contains("rel=\"stylesheet\"") && inlined.contains("<style media=\"screen\">"))
+            check("web archive: recursive CSS @import and relative url() fonts/images inlined",
+                  !inlined.contains("@import")
+                  && inlined.contains("data:font/woff2;base64,")
+                  && inlined.contains("data:image/png;base64,"))
+            check("web archive: img src and lazy data-src inlined, srcset and picture sources stripped",
+                  !inlined.contains("/img/fig1.png") && !inlined.contains("/img/lazy.png")
+                  && !inlined.contains("srcset=") && !inlined.contains("<source"))
+            check("web archive: SVG image, inline style url(), and favicon inlined",
+                  inlined.contains("data:image/svg+xml;base64,")
+                  && inlined.contains("data:image/x-icon;base64,")
+                  && !inlined.contains("/img/bg.png"))
+            check("web archive: script, CSP, preload, and base stripped; UTF-8 charset ensured",
+                  !inlined.contains("<script") && !inlined.contains("Content-Security-Policy")
+                  && !inlined.contains("rel=\"preload\"") && !inlined.contains("<base")
+                  && inlined.lowercased().contains("charset=\"utf-8\""))
+            check("web archive: local #anchor stays local while relative link becomes absolute",
+                  inlined.contains("href=\"#section-2\"")
+                  && inlined.contains("href=\"https://example.org/other-post\""))
+
+            // ForumMagnum contents.html parses and renders standalone HTML.
+            let fmJSON = """
+            {"data":{"post":{"result":{"title":"FM Offline Post","postedAt":"2026-09-08T15:05:00Z",\
+            "user":{"displayName":"Author One"},"coauthors":[],\
+            "contents":{"html":"<p>Body with <img src=\\"https://example.org/img/fig1.png\\"></p>"}}}}}
+            """.data(using: .utf8)!
+            let fmParsed = WebIngest.parseForumMagnum(fmJSON)
+            let fmURL = URL(string: "https://www.lesswrong.com/posts/abc123/fm-offline-post")!
+            let fmDoc = fmParsed.map { WebArchive.forumMagnumDocument(result: $0, url: fmURL) } ?? ""
+            check("web archive: ForumMagnum GraphQL contents.html builds standalone HTML",
+                  fmParsed?.bodyHTML?.contains("Body with") == true
+                  && fmDoc.contains("FM Offline Post") && fmDoc.contains("Author One"))
+
+            // Storage in webStore (inside tempLibrary) and cleanup on delete.
+            var webPaper = Paper(arxivID: "example-offline-test")
+            webPaper.title = "Offline Test"
+            webPaper.sourceURL = pageURL.absoluteString
+            Library.shared.save(webPaper, commit: false)
+            let savedFile = WebArchive.save(inlined, for: webPaper.arxivID)
+            check("web archive: saved inside webStore and resolved on Paper",
+                  savedFile != nil
+                  && savedFile?.path.hasPrefix(tempLibrary.path) == true
+                  && webPaper.resolvedHTML == savedFile
+                  && webPaper.canOpen)
+            Library.shared.delete(webPaper)
+            check("web archive: deleting the entry removes its saved HTML file",
+                  webPaper.resolvedHTML == nil)
+        }
+
+        // --- audited bug regressions
+        do {
+            // Query-string blog posts no longer collide on `-post`.
+            let q1 = URL(string: "https://example.blog/?p=10062")!
+            let q2 = URL(string: "https://example.blog/?p=10099")!
+            check("web key: query-addressed posts produce distinct keys",
+                  WebIngest.key(for: q1) != WebIngest.key(for: q2)
+                  && WebIngest.key(for: q1) == "example-p-10062",
+                  "got \(WebIngest.key(for: q1)) vs \(WebIngest.key(for: q2))")
+
+            // Full HTML entity unescaping (named, decimal, hex).
+            check("web unescape: handles named, decimal and hex entities",
+                  WebIngest.unescape("A &mdash; B &#8211; C &#x2019;s") == "A \u{2014} B \u{2013} C \u{2019}s",
+                  "got \(WebIngest.unescape("A &mdash; B &#8211; C &#x2019;s"))")
+
+            // PDF drag-and-drop ID resolution extracts arXiv id from filename or banner.
+            check("add: resolves arXiv id from human-named filename",
+                  AppModel.resolvePaperID(raw: "Author_2025__2510.23966.pdf", pdf: nil) == "2510.23966",
+                  "got \(AppModel.resolvePaperID(raw: "Author_2025__2510.23966.pdf", pdf: nil))")
+            let bannerPDF = tempLibrary.appendingPathComponent("Human Named Paper.pdf")
+            var bBox = CGRect(x: 0, y: 0, width: 400, height: 200)
+            if let ctx = CGContext(bannerPDF as CFURL, mediaBox: &bBox, nil) {
+                ctx.beginPDFPage(nil)
+                let attr = NSAttributedString(string: "arXiv:2601.12345v1 [cs.LG] 10 Jan 2026",
+                    attributes: [NSAttributedString.Key(kCTFontAttributeName as String):
+                                     CTFontCreateWithName("Helvetica" as CFString, 12, nil)])
+                ctx.textPosition = CGPoint(x: 20, y: 100)
+                CTLineDraw(CTLineCreateWithAttributedString(attr), ctx)
+                ctx.endPDFPage()
+                ctx.closePDF()
+            }
+            check("add: resolves arXiv id from page-1 banner when filename has none",
+                  AppModel.resolvePaperID(raw: bannerPDF.lastPathComponent, pdf: bannerPDF) == "2601.12345",
+                  "got \(AppModel.resolvePaperID(raw: bannerPDF.lastPathComponent, pdf: bannerPDF))")
+
+            // toggleStar preserves disk changes that landed after draft was loaded.
+            var starProbe = Paper(arxivID: "st-star-probe"); starProbe.title = "Star probe"
+            Library.shared.save(starProbe, commit: false)
+            model.select("st-star-probe")
+            if var onDisk = Library.shared.paper(withID: "st-star-probe") {
+                onDisk.queuePosition = 4
+                onDisk.project = "Kept Project"
+                Library.shared.save(onDisk, commit: false)
+            }
+            if let staleDraft = model.draft {
+                model.toggleStar(staleDraft)
+            }
+            let afterStar = Library.shared.paper(withID: "st-star-probe")
+            check("toggleStar: preserves queue and project changes made since draft loaded",
+                  afterStar?.starred == true && afterStar?.queuePosition == 4
+                  && afterStar?.project == "Kept Project")
+
+            // Deleting a queued paper keeps remaining queue positions dense (1…n).
+            // Clear any earlier scratch queue items first so positions are predictable.
+            let existingQueued = ReadingQueue.ordered(Library.shared.papers).map(\.arxivID)
+            if !existingQueued.isEmpty { model.unqueue(existingQueued) }
+            var qA = Paper(arxivID: "st-delq-a"); qA.title = "Q A"; qA.queuePosition = 1
+            var qB = Paper(arxivID: "st-delq-b"); qB.title = "Q B"; qB.queuePosition = 2
+            var qC = Paper(arxivID: "st-delq-c"); qC.title = "Q C"; qC.queuePosition = 3
+            for qp in [qA, qB, qC] { Library.shared.save(qp, commit: false) }
+            model.refresh()
+            model.delete(qA)
+            let remainingPositions = ReadingQueue.ordered(Library.shared.papers).map(\.queuePosition)
+            let bPos = Library.shared.paper(withID: "st-delq-b")?.queuePosition
+            let cPos = Library.shared.paper(withID: "st-delq-c")?.queuePosition
+            check("delete: deleting a queued paper renumbers remaining queue densely",
+                  remainingPositions == [1, 2] && bPos == 1 && cPos == 2,
+                  "got positions=\(remainingPositions), b=\(String(describing: bPos)), c=\(String(describing: cPos))")
+        }
+
         model.draft = nil
         model.selectedID = nil
         try? FileManager.default.removeItem(at: tempLibrary)

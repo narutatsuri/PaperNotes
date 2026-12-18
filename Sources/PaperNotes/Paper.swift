@@ -223,6 +223,19 @@ struct Paper: Identifiable, Equatable {
         return manager.fileExists(atPath: expected.path) ? expected : nil
     }
 
+    var isWebEntry: Bool { !sourceURL.isEmpty }
+
+    /// The saved self-contained offline HTML copy for a web entry, if archived.
+    var resolvedHTML: URL? {
+        WebArchive.existingFile(for: arxivID)
+    }
+
+    /// True when this entry has something the Read action can open (a PDF, a saved
+    /// offline web copy, or a source URL that can be archived on demand).
+    var canOpen: Bool {
+        resolvedPDF != nil || resolvedHTML != nil || isWebEntry
+    }
+
     /// A note counts as written only once there is prose that isn't scaffolding.
     var isSubstantive: Bool {
         for raw in body.components(separatedBy: "\n") {

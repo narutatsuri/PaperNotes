@@ -15,6 +15,8 @@ enum WebIngest {
         var title = ""
         var authors: [String] = []
         var published: Date?
+        /// Full post HTML when supplied by an API (e.g. ForumMagnum GraphQL).
+        var bodyHTML: String? = nil
     }
 
     /// A URL the add path should treat as a web page: http(s), and not arXiv —
@@ -40,9 +42,13 @@ enum WebIngest {
             .split(separator: ".").first.map(String.init) ?? "web"
         // The slug is the hyphenated path component, usually last; a random
         // document id ("munJKF7iWMsWJLAH2") has no hyphens and is skipped.
+        // For query-addressed posts (e.g. WordPress `/?p=10062`) with no path,
+        // include the query string so distinct posts do not collide on `-post`.
         let slug = url.pathComponents.reversed().first {
             $0.contains("-") && $0.rangeOfCharacter(from: .letters) != nil
-        } ?? url.pathComponents.last(where: { $0 != "/" }) ?? "post"
+        } ?? url.pathComponents.last(where: { $0 != "/" })
+            ?? url.query.flatMap { $0.isEmpty ? nil : $0 }
+            ?? "post"
         let cleaned = slug.lowercased()
             .map { $0.isLetter || $0.isNumber || $0 == "-" ? $0 : "-" }
         let words = String(cleaned).split(separator: "-").prefix(6)
@@ -76,7 +82,7 @@ enum WebIngest {
         guard let host = url.host,
               let endpoint = URL(string: "https://\(host)/graphql") else { return nil }
         let query = "{ post(input: {selector: {_id: \"\(postID)\"}}) { result "
-            + "{ title postedAt user { displayName } coauthors { displayName } } } }"
+            + "{ title postedAt user { displayName } coauthors { displayName } contents { html } } } }"
         var request = URLRequest(url: endpoint, timeoutInterval: 20)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -99,9 +105,11 @@ enum WebIngest {
         for co in post["coauthors"] as? [[String: Any]] ?? [] {
             if let name = co["displayName"] as? String { authors.append(name) }
         }
+        let bodyHTML = (post["contents"] as? [String: Any])?["html"] as? String
         return Result(title: title.trimmingCharacters(in: .whitespaces),
                       authors: authors,
-                      published: (post["postedAt"] as? String).flatMap(parseDate))
+                      published: (post["postedAt"] as? String).flatMap(parseDate),
+                      bodyHTML: bodyHTML)
     }
 
     private static func fetchHTML(_ url: URL) async -> String? {
@@ -111,8 +119,11 @@ enum WebIngest {
         request.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) PaperNotes/1.0",
                          forHTTPHeaderField: "User-Agent")
         request.setValue("text/html", forHTTPHeaderField: "Accept")
-        guard let (data, _) = try? await URLSession.shared.data(for: request) else { return nil }
-        return String(data: data, encoding: .utf8)
+        guard let (data, response) = try? await URLSession.shared.data(for: request) else { return nil }
+        if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+            return nil
+        }
+        return String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1)
     }
 
     // MARK: - Generic HTML metadata
@@ -242,14 +253,34 @@ enum WebIngest {
         return plain.date(from: String(s.prefix(10)))
     }
 
-    /// The handful of entities that actually appear in titles.
+    /// Named entities that commonly appear in titles, plus numeric (`&#8212;`)
+    /// and hexadecimal (`&#x2019;`) character references.
     static func unescape(_ s: String) -> String {
         var out = s
         for (entity, char) in [("&amp;", "&"), ("&lt;", "<"), ("&gt;", ">"),
-                               ("&quot;", "\""), ("&#39;", "'"), ("&#x27;", "'"),
-                               ("&nbsp;", " "), ("&#8217;", "'"), ("&#8216;", "'"),
-                               ("&#8220;", "\u{201C}"), ("&#8221;", "\u{201D}")] {
+                               ("&quot;", "\""), ("&apos;", "'"), ("&nbsp;", " "),
+                               ("&mdash;", "\u{2014}"), ("&ndash;", "\u{2013}"),
+                               ("&hellip;", "\u{2026}"),
+                               ("&rsquo;", "\u{2019}"), ("&lsquo;", "\u{2018}"),
+                               ("&ldquo;", "\u{201C}"), ("&rdquo;", "\u{201D}")] {
             out = out.replacingOccurrences(of: entity, with: char)
+        }
+        guard out.contains("&#"),
+              let re = try? NSRegularExpression(pattern: #"&#(?:x([0-9a-fA-F]+)|([0-9]+));"#) else {
+            return out
+        }
+        let matches = re.matches(in: out, range: NSRange(out.startIndex..., in: out))
+        for m in matches.reversed() {
+            guard let full = Range(m.range, in: out) else { continue }
+            var scalarValue: UInt32?
+            if m.range(at: 1).location != NSNotFound, let r = Range(m.range(at: 1), in: out) {
+                scalarValue = UInt32(out[r], radix: 16)
+            } else if m.range(at: 2).location != NSNotFound, let r = Range(m.range(at: 2), in: out) {
+                scalarValue = UInt32(out[r], radix: 10)
+            }
+            if let v = scalarValue, let scalar = UnicodeScalar(v) {
+                out.replaceSubrange(full, with: String(scalar))
+            }
         }
         return out
     }

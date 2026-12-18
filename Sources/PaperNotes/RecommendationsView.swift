@@ -280,6 +280,7 @@ struct GradeSheet: View {
                      ? model.draft!.title : (model.draft?.arxivID ?? "Your note"))
                     .font(.system(size: 13, weight: .semibold))
                     .lineLimit(1)
+                    .textSelection(.enabled)
                 Text(verdictBlurb(report.grade))
                     .font(.system(size: 10)).foregroundStyle(.secondary)
             }

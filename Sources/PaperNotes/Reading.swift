@@ -1,6 +1,6 @@
 import AppKit
 
-/// Opening the PDF for reading, and getting the two windows onto different screens.
+/// Opening PDFs and saved offline web pages for reading.
 enum Reading {
     /// Opens in whatever handles PDFs — Preview unless it's been changed.
     static func openPDF(_ path: String) {
@@ -10,45 +10,20 @@ enum Reading {
         NSWorkspace.shared.open(url)
     }
 
-    /// Which screen a given app's frontmost window sits on. Uses the window list
-    /// rather than the Accessibility API, so it needs no permission.
-    private static func screen(ofApp appName: String) -> NSScreen? {
-        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
-                                              kCGNullWindowID) as? [[String: Any]] ?? []
-        for info in list {
-            guard (info[kCGWindowOwnerName as String] as? String) == appName,
-                  let boundsDict = info[kCGWindowBounds as String] as? [String: Any],
-                  let bounds = CGRect(dictionaryRepresentation: boundsDict as CFDictionary),
-                  bounds.width > 200, bounds.height > 200 else { continue }
-            // CGWindow coordinates are top-left origin; NSScreen is bottom-left.
-            let flippedY = (NSScreen.screens.first?.frame.maxY ?? 0) - bounds.midY
-            let point = CGPoint(x: bounds.midX, y: flippedY)
-            if let match = NSScreen.screens.first(where: { $0.frame.contains(point) }) {
-                return match
-            }
+    /// Opens a saved local `.html` file in the user's default web browser.
+    ///
+    /// Resolves the browser from `https://` rather than the `.html` file extension:
+    /// on developer Macs `.html` is often associated with an editor (VS Code, Cursor),
+    /// whereas reading an archived web page should always open in the browser.
+    static func openHTML(_ url: URL) {
+        guard FileManager.default.fileExists(atPath: url.path) else { return }
+        if let probe = URL(string: "https://example.com"),
+           let browser = NSWorkspace.shared.urlForApplication(toOpen: probe) {
+            let config = NSWorkspace.OpenConfiguration()
+            NSWorkspace.shared.open([url], withApplicationAt: browser, configuration: config)
+        } else {
+            NSWorkspace.shared.open(url)
         }
-        return nil
-    }
-
-    /// Moves our window to a screen the reader isn't using. With several displays a
-    /// fixed rule would be a guess, so this only avoids the one Preview occupies.
-    static func placeNotesAwayFrom(readerApp: String = "Preview") {
-        guard NSScreen.screens.count > 1,
-              let window = NSApp.windows.first(where: { $0.isVisible && $0.canBecomeMain })
-        else { return }
-
-        let taken = screen(ofApp: readerApp)
-        let ours = window.screen
-        guard taken == nil || taken == ours else { return }   // already apart
-
-        guard let destination = NSScreen.screens.first(where: { $0 != taken }) else { return }
-        let visible = destination.visibleFrame
-        let width = min(max(visible.width * 0.46, 640), visible.width - 40)
-        let frame = NSRect(x: visible.maxX - width - 20,
-                           y: visible.minY + 20,
-                           width: width,
-                           height: visible.height - 40)
-        window.setFrame(frame, display: true, animate: true)
     }
 
     /// Moves our window one display along — the manual escape hatch, since with
